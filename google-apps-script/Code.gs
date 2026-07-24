@@ -31,11 +31,12 @@ const SHEET_SPKL = "SPKL";
 const SHEET_SPKL_DETAIL = "SPKLDetail";
 const SHEET_ABSEN = "AbsenLembur";
 const SHEET_TARIF = "Tarif";
+const SHEET_AREA = "AreaKerja";
 const FOLDER_NAME = "Foto Lembur";
 
 const JENIS_PEGAWAI = ["PNS", "PPPK", "PPNPN", "PJLP"];
 
-const HEADER_PEGAWAI = ["ID", "Nama", "NIP/ID", "Jenis Pegawai", "Golongan", "Jabatan", "Unit", "Aktif"];
+const HEADER_PEGAWAI = ["ID", "Nama", "NIP/ID", "Jenis Pegawai", "Golongan", "Jabatan", "Unit", "Aktif", "Area"];
 const HEADER_PERANGKAT = ["Device ID", "ID Pegawai", "Nama", "Status", "Didaftarkan", "Diperbarui"];
 const HEADER_SPKL = ["No SPKL", "Tanggal SPKL", "Sifat", "Uraian Tugas", "Pemberi Perintah", "Status", "Dibuat"];
 const HEADER_SPKL_DETAIL = ["No SPKL", "ID Pegawai", "Nama", "Tanggal Lembur", "Rencana Mulai", "Rencana Selesai", "Hari Libur", "Alasan"];
@@ -45,6 +46,18 @@ const HEADER_ABSEN = [
   "Jarak (m)", "Link Lokasi", "Hasil Kerja", "Verifikasi"
 ];
 const HEADER_TARIF = ["Kode", "Jenis Pegawai", "Golongan", "Tarif/Jam Hari Kerja (Rp)", "Tarif/Jam Hari Libur (Rp)", "Uang Makan Lembur (Rp)", "PPh21 (%)", "Keterangan"];
+
+/* Area kerja (geofence per area). Tipe: "poligon" (Koordinat = "lat,lng;lat,lng;..")
+   atau "lingkaran" (Koordinat = "lat,lng" + Radius meter). Pegawai ditautkan ke
+   satu Area; absen divalidasi terhadap geofence area tsb. */
+const HEADER_AREA = ["Nama", "Tipe", "Koordinat", "Radius (m)", "Aktif"];
+const AREA_DEFAULT = "Kampus";
+const SEED_AREA = [
+  ["Kampus", "poligon",
+    "-0.8300083,131.2319500;-0.8275722,131.2327889;-0.8274111,131.2335889;-0.8276250,131.2359694;-0.8279278,131.2363528;-0.8303278,131.2355250",
+    "", "ya"],
+  ["Kapal Latih", "lingkaran", "-0.830424,131.234616", 10, "ya"]
+];
 
 /* Seed tarif: STRUKTUR baris siap pakai, NILAI Rp WAJIB diisi admin
    sesuai SBM tahun anggaran berjalan (PMK SBM terbaru). PPh21 final
@@ -67,9 +80,10 @@ const DEFAULT_MIN_MENIT_MAKAN = 120; // uang makan lembur: minimal 2 jam berturu
 /* ====================== SETUP ============================== */
 function setup() {
   getSheetPegawai(); getSheetPerangkat(); getSheetSpkl();
-  getSheetSpklDetail(); getSheetAbsen(); getSheetTarif();
+  getSheetSpklDetail(); getSheetAbsen(); getSheetTarif(); getSheetArea();
   perbaikiHeader();
   seedDataAwal();
+  seedAreaAwal();
   const p = props();
   if (!p.getProperty("ADMIN_EMAIL")) p.setProperty("ADMIN_EMAIL", "dausdaba@polikpsorong.ac.id");
   if (!p.getProperty("ADMIN_PASSWORD")) p.setProperty("ADMIN_PASSWORD", "admin123");
@@ -108,6 +122,7 @@ function doPost(e) {
       case "simpanSpkl":         return simpanSpkl(data);
       case "setStatusSpkl":      return setStatusSpkl(data);
       case "simpanTarif":        return simpanTarif(data);
+      case "simpanArea":         return simpanArea(data);
       case "setVerifikasi":      return setVerifikasi(data);
       case "dataDokumen":        return dataDokumen(data);
       case "dataPerhitungan":    return dataPerhitunganApi(data);
@@ -129,7 +144,8 @@ function getPegawai() {
     return {
       rowIndex: i + 2, id: String(r[0]).trim(), nama: String(r[1] || "").trim(),
       nip: String(r[2] || ""), jenis: String(r[3] || ""), golongan: String(r[4] || ""),
-      jabatan: r[5] || "", unit: r[6] || "", aktif: String(r[7] || "ya") === "ya"
+      jabatan: r[5] || "", unit: r[6] || "", aktif: String(r[7] || "ya") === "ya",
+      area: String(r[8] || AREA_DEFAULT).trim() || AREA_DEFAULT
     };
   }).filter(function (x) { return x.id; });
 }
@@ -146,7 +162,7 @@ function simpanPegawai(data) {
   if (JENIS_PEGAWAI.indexOf(data.jenis) === -1) return jsonOutput({ status: "error", message: "Jenis pegawai harus salah satu: " + JENIS_PEGAWAI.join("/") });
   const sheet = getSheetPegawai();
   const existing = cariPegawai(id);
-  const row = [id, nama, data.nip || "", data.jenis, data.golongan || "-", data.jabatan || "", data.unit || "", data.aktif === false ? "tidak" : "ya"];
+  const row = [id, nama, data.nip || "", data.jenis, data.golongan || "-", data.jabatan || "", data.unit || "", data.aktif === false ? "tidak" : "ya", String(data.area || AREA_DEFAULT).trim() || AREA_DEFAULT];
   if (existing) sheet.getRange(existing.rowIndex, 1, 1, row.length).setValues([row]);
   else sheet.appendRow(row);
   return jsonOutput({ status: "success", message: "Data pegawai tersimpan." });
@@ -333,14 +349,22 @@ function absenLembur(data) {
   if (!data.foto) return jsonOutput({ status: "error", message: "Foto tagging wajib diambil saat absen lembur." });
 
   const set = getPengaturan();
+  // Geofence per AREA: pegawai divalidasi terhadap area kerjanya sendiri
+  // (mis. ABK -> lingkaran di kapal; pegawai kampus -> poligon pagar luar).
+  const pegIni = cariPegawai(dev.pegawaiId);
+  const namaArea = (pegIni && pegIni.area) ? pegIni.area : AREA_DEFAULT;
+  const area = cariArea(namaArea);
   let jarak = "";
   if (!set.abaikanLokasi) {
-    if (isNaN(set.lat) || isNaN(set.lng) || !set.radius) return jsonOutput({ status: "error", message: "Lokasi kampus belum diatur oleh admin." });
     if (!data.lat || !data.lng) return jsonOutput({ status: "error", message: "Lokasi GPS wajib diambil." });
-    jarak = haversine(data.lat, data.lng, set.lat, set.lng);
-    if (jarak > set.radius) return jsonOutput({ status: "error", message: "Absen ditolak: Anda di luar area kampus (±" + Math.round(jarak) + " m, maksimal " + set.radius + " m)." });
-  } else if (data.lat && data.lng && !isNaN(set.lat) && !isNaN(set.lng)) {
-    jarak = haversine(data.lat, data.lng, set.lat, set.lng);
+    const cek = validasiArea(Number(data.lat), Number(data.lng), area, set);
+    if (!cek.terpakai) return jsonOutput({ status: "error", message: "Geofence area '" + namaArea + "' belum diatur admin." });
+    if (typeof cek.jarak === "number") jarak = cek.jarak;
+    if (!cek.ok) return jsonOutput({ status: "error", message: cek.pesan });
+  } else if (data.lat && data.lng) {
+    // Mode uji coba: geofence diabaikan; catat jarak bila bisa (informasi saja).
+    const info = validasiArea(Number(data.lat), Number(data.lng), area, set);
+    if (info.terpakai && typeof info.jarak === "number") jarak = info.jarak;
   }
 
   const now = new Date();
@@ -594,6 +618,120 @@ function dataDokumen(data) {
   });
 }
 
+/* ====================== AREA KERJA (geofence) ============ */
+function getSheetArea() { return getOrCreateSheet(SHEET_AREA, HEADER_AREA); }
+function seedAreaAwal() {
+  const sh = getSheetArea();
+  if (sh.getDataRange().getNumRows() < 2) {
+    sh.getRange(2, 1, SEED_AREA.length, HEADER_AREA.length).setValues(SEED_AREA);
+  }
+}
+function getAreaSemua() {
+  const values = getSheetArea().getDataRange().getValues();
+  values.shift();
+  return values.map(function (r, i) {
+    return {
+      rowIndex: i + 2, nama: String(r[0] || "").trim(), tipe: String(r[1] || "").trim().toLowerCase(),
+      koordinat: String(r[2] || "").trim(), radius: Number(r[3]) || 0, aktif: String(r[4] || "ya") === "ya"
+    };
+  }).filter(function (x) { return x.nama; });
+}
+function cariArea(nama) {
+  if (!nama) return null;
+  const key = String(nama).trim().toLowerCase();
+  return getAreaSemua().filter(function (a) { return a.nama.toLowerCase() === key; })[0] || null;
+}
+function simpanArea(data) {
+  if (!cekAdmin(data)) return jsonOutput({ status: "error", message: "Email atau password admin salah." });
+  if (!data.baris || !data.baris.length) return jsonOutput({ status: "error", message: "Tidak ada baris area." });
+  for (var i = 0; i < data.baris.length; i++) {
+    const b = data.baris[i];
+    if (!String(b.nama || "").trim()) return jsonOutput({ status: "error", message: "Nama area wajib pada baris " + (i + 1) + "." });
+    const tipe = String(b.tipe || "").trim().toLowerCase();
+    if (tipe !== "poligon" && tipe !== "lingkaran") return jsonOutput({ status: "error", message: "Tipe area harus 'poligon' atau 'lingkaran' (baris " + (i + 1) + ")." });
+    if (tipe === "lingkaran") {
+      if (!parseTitik(b.koordinat)) return jsonOutput({ status: "error", message: "Koordinat lingkaran tidak valid (baris " + (i + 1) + "). Format: lat,lng" });
+      if (!(Number(b.radius) > 0)) return jsonOutput({ status: "error", message: "Radius lingkaran harus > 0 (baris " + (i + 1) + ")." });
+    } else if (parsePoligon(b.koordinat).length < 3) {
+      return jsonOutput({ status: "error", message: "Poligon butuh minimal 3 titik (baris " + (i + 1) + "). Format: lat,lng;lat,lng;.." });
+    }
+  }
+  const sheet = getSheetArea();
+  const values = sheet.getDataRange().getValues();
+  for (var r = values.length - 1; r >= 1; r--) sheet.deleteRow(r + 1);
+  data.baris.forEach(function (b) {
+    sheet.appendRow([String(b.nama).trim(), String(b.tipe).trim().toLowerCase(), String(b.koordinat || "").trim(),
+      Number(b.radius) || "", b.aktif === false ? "tidak" : "ya"]);
+  });
+  return jsonOutput({ status: "success", message: "Area kerja tersimpan (" + data.baris.length + " area)." });
+}
+
+/* ---- Fungsi murni geofence (tanpa layanan GAS -> dapat diuji di Node) ---- */
+function parseTitik(str) {
+  const m = String(str == null ? "" : str).split(",");
+  if (m.length < 2) return null;
+  const lat = parseFloat(m[0]), lng = parseFloat(m[1]);
+  if (isNaN(lat) || isNaN(lng)) return null;
+  return [lat, lng];
+}
+function parsePoligon(str) {
+  const out = [];
+  String(str == null ? "" : str).split(";").forEach(function (bagian) {
+    const t = parseTitik(bagian);
+    if (t) out.push(t);
+  });
+  return out;
+}
+function centroidPoligon(poly) {
+  if (!poly || !poly.length) return null;
+  let slat = 0, slng = 0;
+  for (var i = 0; i < poly.length; i++) { slat += poly[i][0]; slng += poly[i][1]; }
+  return [slat / poly.length, slng / poly.length];
+}
+/* Ray casting: apakah titik (lat,lng) berada di dalam poligon [[lat,lng],..]. */
+function titikDalamPoligon(lat, lng, poly) {
+  let inside = false;
+  const n = poly.length;
+  for (var i = 0, j = n - 1; i < n; j = i++) {
+    const yi = poly[i][0], xi = poly[i][1];
+    const yj = poly[j][0], xj = poly[j][1];
+    const potong = ((yi > lat) !== (yj > lat)) &&
+      (lng < (xj - xi) * (lat - yi) / (yj - yi) + xi);
+    if (potong) inside = !inside;
+  }
+  return inside;
+}
+/* Validasi posisi terhadap area -> {terpakai, ok, jarak, pesan}.
+   Fallback ke lokasi kampus lama (KAMPUS_LAT/LNG/RADIUS) bila area tak berkoordinat. */
+function validasiArea(lat, lng, area, set) {
+  if (isNaN(lat) || isNaN(lng)) return { terpakai: false };
+  if (area && area.tipe === "lingkaran") {
+    const c = parseTitik(area.koordinat);
+    if (c) {
+      const d = haversine(lat, lng, c[0], c[1]);
+      const rad = Number(area.radius) || 0;
+      return { terpakai: true, jarak: Math.round(d), ok: d <= rad,
+        pesan: "Absen ditolak: Anda di luar area '" + area.nama + "' (±" + Math.round(d) + " m, maks " + rad + " m)." };
+    }
+  } else if (area && area.tipe === "poligon") {
+    const poly = parsePoligon(area.koordinat);
+    if (poly.length >= 3) {
+      const di = titikDalamPoligon(lat, lng, poly);
+      let jctr = "";
+      const ct = centroidPoligon(poly);
+      if (ct) jctr = Math.round(haversine(lat, lng, ct[0], ct[1]));
+      return { terpakai: true, jarak: jctr, ok: di,
+        pesan: "Absen ditolak: Anda di luar area '" + area.nama + "' (di luar poligon pagar)." };
+    }
+  }
+  if (set && !isNaN(set.lat) && !isNaN(set.lng) && set.radius) {
+    const dk = haversine(lat, lng, set.lat, set.lng);
+    return { terpakai: true, jarak: Math.round(dk), ok: dk <= set.radius,
+      pesan: "Absen ditolak: Anda di luar area kampus (±" + Math.round(dk) + " m, maks " + set.radius + " m)." };
+  }
+  return { terpakai: false };
+}
+
 /* ---------- Tarif & Pengaturan ---------- */
 function simpanTarif(data) {
   if (!cekAdmin(data)) return jsonOutput({ status: "error", message: "Email atau password admin salah." });
@@ -662,9 +800,10 @@ function adminData(data) {
         didaftarkan: d.didaftarkan instanceof Date ? fmt(d.didaftarkan, "yyyy-MM-dd HH:mm") : d.didaftarkan };
     }),
     pegawai: getPegawai().map(function (x) {
-      return { id: x.id, nama: x.nama, nip: x.nip, jenis: x.jenis, golongan: x.golongan, jabatan: x.jabatan, unit: x.unit, aktif: x.aktif };
+      return { id: x.id, nama: x.nama, nip: x.nip, jenis: x.jenis, golongan: x.golongan, jabatan: x.jabatan, unit: x.unit, aktif: x.aktif, area: x.area };
     }),
     tarif: tarif,
+    areaKerja: getAreaSemua(),
     aturan: getAturan(),
     pengaturan: {
       lat: isNaN(set.lat) ? "" : set.lat, lng: isNaN(set.lng) ? "" : set.lng, radius: set.radius || "",
@@ -710,7 +849,7 @@ function getPengaturan() {
 
 function perbaikiHeader() {
   [[SHEET_PEGAWAI, HEADER_PEGAWAI], [SHEET_PERANGKAT, HEADER_PERANGKAT], [SHEET_SPKL, HEADER_SPKL],
-   [SHEET_SPKL_DETAIL, HEADER_SPKL_DETAIL], [SHEET_ABSEN, HEADER_ABSEN], [SHEET_TARIF, HEADER_TARIF]]
+   [SHEET_SPKL_DETAIL, HEADER_SPKL_DETAIL], [SHEET_ABSEN, HEADER_ABSEN], [SHEET_TARIF, HEADER_TARIF], [SHEET_AREA, HEADER_AREA]]
     .forEach(function (pair) {
       const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(pair[0]);
       if (!sheet) return;

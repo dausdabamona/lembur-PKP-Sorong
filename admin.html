@@ -34,6 +34,7 @@
         <button data-menu="spkl">📋 SPKL</button>
         <button data-menu="pegawai">👥 Pegawai</button>
         <button data-menu="tarif">💰 Tarif</button>
+        <button data-menu="area">📍 Area Kerja</button>
         <button data-menu="perangkat">📱 Perangkat</button>
         <button data-menu="pengaturan">⚙️ Pengaturan</button>
         <div class="kelompok">Laporan</div>
@@ -116,6 +117,7 @@
               <div><label>Golongan</label><input id="p-golongan" placeholder="mis. III/a (kosongkan utk non-PNS)"></div>
               <div><label>Jabatan</label><input id="p-jabatan"></div>
               <div><label>Unit Kerja</label><input id="p-unit"></div>
+              <div><label>Area Kerja (geofence)</label><select id="p-area"></select></div>
               <div class="baris-cek" style="margin-top:26px"><input type="checkbox" id="p-aktif" checked><label for="p-aktif">Aktif</label></div>
             </div>
             <div style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end">
@@ -144,6 +146,26 @@
             <th>PPh %</th><th>Keterangan</th><th></th>
           </tr></thead>
           <tbody id="tarif-body"></tbody>
+        </table></div>
+      </section>
+
+      <!-- AREA KERJA -->
+      <section data-panel="area" class="hidden">
+        <div class="topbar"><h1>Area Kerja (Geofence)</h1>
+          <div class="aksi-btn">
+            <button class="btn garis" id="btn-area-tambah">+ Baris</button>
+            <button class="btn" id="btn-area-simpan">Simpan Semua</button>
+          </div></div>
+        <div class="peringatan-tetap">📍 Tiap pegawai ditautkan ke satu <b>Area</b> (menu Pegawai).
+          Saat absen, lokasi divalidasi terhadap geofence area-nya.<br>
+          • <b>Lingkaran</b>: Koordinat <code>lat,lng</code> + Radius (m). Contoh ABK: <code>-0.830424,131.234616</code>, radius 10.<br>
+          • <b>Poligon</b>: Koordinat <code>lat,lng;lat,lng;…</code> (≥3 titik). Radius diabaikan. Contoh: pagar luar kampus.</div>
+        <div id="area-pesan"></div>
+        <div class="tabel-bungkus"><table class="data" id="area-tabel">
+          <thead><tr>
+            <th>Nama Area</th><th>Tipe</th><th>Koordinat</th><th>Radius (m)</th><th>Aktif</th><th></th>
+          </tr></thead>
+          <tbody id="area-body"></tbody>
         </table></div>
       </section>
 

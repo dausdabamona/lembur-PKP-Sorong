@@ -187,6 +187,19 @@ Timpa **seluruh** baris tarif.
   `baris:[{ kode,jenis,golongan,tarifKerja,tarifLibur,uangMakan,pph,keterangan }]`
 - **Respons:** `{ status:"success", message }`
 
+### `simpanArea`
+Timpa **seluruh** area kerja (geofence). *(`adminData` mengembalikan
+`areaKerja:[{ nama,tipe,koordinat,radius,aktif }]`.)*
+
+- **Param:** `email`,`password`,
+  `baris:[{ nama, tipe("poligon"|"lingkaran"), koordinat, radius, aktif }]`
+  - `poligon`: `koordinat = "lat,lng;lat,lng;…"` (≥3 titik), `radius` diabaikan.
+  - `lingkaran`: `koordinat = "lat,lng"`, `radius` > 0 (meter).
+- **Respons:** `{ status:"success", message }`
+- **Catatan:** pegawai ditautkan ke area lewat `simpanPegawai`
+  (param `area`; default `"Kampus"`). `absenLembur` memvalidasi GPS terhadap
+  geofence area pegawai (poligon = point-in-polygon; lingkaran = jarak ≤ radius).
+
 ### `simpanPengaturan`
 Ubah Script Properties (parsial — hanya field yang dikirim).
 

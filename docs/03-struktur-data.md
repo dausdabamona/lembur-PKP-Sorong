@@ -20,6 +20,7 @@ oleh `setup()` dan `perbaikiHeader()`. Baris pertama = header, data mulai baris
 | `SHEET_SPKL_DETAIL` | `SPKLDetail` | Baris pegawai/tanggal/jam rencana per SPKL |
 | `SHEET_ABSEN` | `AbsenLembur` | Catatan absen Mulai/Selesai |
 | `SHEET_TARIF` | `Tarif` | Tarif per jenis pegawai/golongan |
+| `SHEET_AREA` | `AreaKerja` | Area kerja + geofence (poligon/lingkaran) per area |
 
 Selain sheet, konfigurasi & rahasia disimpan di **Script Properties** (lihat
 [`06-konfigurasi.md`](06-konfigurasi.md)) — bukan di sheet.
@@ -192,6 +193,22 @@ erDiagram
 Golongan PNS seperti `III/a` dipetakan ke `III` (regex `^(IV|III|II|I)`), lalu
 dicari kunci `Jenis|Golongan` (mis. `PNS|III`); non-PNS memakai `Jenis|-`.
 Bila tidak ketemu → tarif 0 (aman).
+
+### AreaKerja (`HEADER_AREA`) — geofence per area
+| # | Kolom | Tipe | Contoh | Catatan |
+|---|---|---|---|---|
+| 1 | Nama | string | `Kampus` / `Kapal Latih` | Ditautkan dari Pegawai.Area |
+| 2 | Tipe | enum | `poligon` / `lingkaran` | |
+| 3 | Koordinat | string | poligon: `lat,lng;lat,lng;…` · lingkaran: `lat,lng` | |
+| 4 | Radius (m) | number | `10` | Hanya untuk lingkaran |
+| 5 | Aktif | `ya`/`tidak` | `ya` | |
+
+> **Kolom baru pada Pegawai:** `Area` (kolom ke-9) — menautkan pegawai ke satu
+> area kerja (default `Kampus`). Saat absen, GPS divalidasi terhadap geofence
+> area tsb: **poligon** → *point-in-polygon* (ray casting); **lingkaran** →
+> jarak haversine ≤ radius. ABK contohnya di area **Kapal Latih** (lingkaran
+> 10 m), pegawai kampus di **Kampus** (poligon pagar luar). Seed awal `setup()`:
+> Kampus (poligon 6 titik) + Kapal Latih (lingkaran 10 m).
 
 ## Catatan integritas & konkurensi
 

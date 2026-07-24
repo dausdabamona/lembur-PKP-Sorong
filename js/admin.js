@@ -9,7 +9,7 @@
   var KEY_PW = "lembur_admin_pw", KEY_EMAIL = "lembur_admin_email";
 
   var state = {
-    pegawai: [], tarif: [], aturan: {}, pengaturan: {},
+    pegawai: [], tarif: [], areaKerja: [], aturan: {}, pengaturan: {},
     perangkat: [], spkl: [], detail: [], editSpkl: null
   };
 
@@ -73,11 +73,12 @@
       }
       state.pegawai = res.pegawai || [];
       state.tarif = res.tarif || [];
+      state.areaKerja = res.areaKerja || [];
       state.aturan = res.aturan || {};
       state.pengaturan = res.pengaturan || {};
       state.perangkat = res.perangkat || [];
       $("info-instansi").textContent = state.pengaturan.namaInstansi || "";
-      renderPegawai(); renderTarif(); renderPerangkat(); isiPengaturan();
+      renderPegawai(); renderTarif(); renderArea(); renderPerangkat(); isiPengaturan();
       muatSpkl();
     }).catch(function (err) {
       banner("kpi-grid", "error", err.message || "Gagal memuat data.");
@@ -146,13 +147,14 @@
     return id;
   }
   function renderPegawai() {
-    var h = '<table class="data"><thead><tr><th>ID</th><th>Nama</th><th>NIP</th><th>Jenis</th><th>Gol</th><th>Jabatan</th><th>Unit</th><th>Status</th><th></th></tr></thead><tbody>';
-    if (!state.pegawai.length) h += '<tr><td colspan="9" class="muted">Belum ada pegawai.</td></tr>';
+    var h = '<table class="data"><thead><tr><th>ID</th><th>Nama</th><th>NIP</th><th>Jenis</th><th>Gol</th><th>Jabatan</th><th>Unit</th><th>Area</th><th>Status</th><th></th></tr></thead><tbody>';
+    if (!state.pegawai.length) h += '<tr><td colspan="10" class="muted">Belum ada pegawai.</td></tr>';
     for (var i = 0; i < state.pegawai.length; i++) {
       var p = state.pegawai[i];
       h += '<tr><td>' + U.esc(p.id) + '</td><td>' + U.esc(p.nama) + '</td><td>' + U.esc(p.nip) +
         '</td><td>' + U.esc(p.jenis) + '</td><td>' + U.esc(p.golongan) + '</td><td>' + U.esc(p.jabatan) +
-        '</td><td>' + U.esc(p.unit) + '</td><td>' + (p.aktif ? '<span class="badge aktif">Aktif</span>' : '<span class="badge blokir">Nonaktif</span>') +
+        '</td><td>' + U.esc(p.unit) + '</td><td>' + U.esc(p.area || "Kampus") +
+        '</td><td>' + (p.aktif ? '<span class="badge aktif">Aktif</span>' : '<span class="badge blokir">Nonaktif</span>') +
         '</td><td><button class="btn kecil garis" data-edit-peg="' + U.esc(p.id) + '">Edit</button></td></tr>';
     }
     h += "</tbody></table>";
@@ -172,6 +174,7 @@
     $("p-golongan").value = p ? p.golongan : "";
     $("p-jabatan").value = p ? p.jabatan : "";
     $("p-unit").value = p ? p.unit : "";
+    $("p-area").innerHTML = opsiArea(p ? (p.area || "Kampus") : "Kampus");
     $("p-aktif").checked = p ? p.aktif : true;
     banner("pegawai-form-pesan", "info", "");
     $("pegawai-form-latar").classList.remove("hidden");
@@ -183,6 +186,7 @@
       id: id, nama: $("p-nama").value.trim(), nip: $("p-nip").value.trim(),
       jenis: $("p-jenis").value, golongan: $("p-golongan").value.trim(),
       jabatan: $("p-jabatan").value.trim(), unit: $("p-unit").value.trim(),
+      area: $("p-area").value || "Kampus",
       aktif: $("p-aktif").checked
     };
     var btn = $("btn-pegawai-simpan"); btn.disabled = true; btn.textContent = "Menyimpan…";
@@ -238,6 +242,62 @@
       if (res && res.ok !== false) muatSemua();
     }).catch(function (e) { banner("tarif-pesan", "error", e.message); })
       .finally(function () { btn.disabled = false; btn.textContent = "Simpan Semua"; });
+  }
+
+  // ---------- Area Kerja ----------
+  function renderArea() {
+    var body = $("area-body");
+    body.innerHTML = "";
+    for (var i = 0; i < state.areaKerja.length; i++) barisArea(state.areaKerja[i]);
+    if (!state.areaKerja.length) barisArea({});
+  }
+  function barisArea(a) {
+    a = a || {};
+    var tipe = a.tipe || "poligon";
+    var tr = document.createElement("tr");
+    tr.innerHTML =
+      '<td><input class="a-nama" value="' + U.esc(a.nama || "") + '" style="min-width:100px"></td>' +
+      '<td><select class="a-tipe"><option value="poligon"' + (tipe === "poligon" ? " selected" : "") + '>poligon</option>' +
+      '<option value="lingkaran"' + (tipe === "lingkaran" ? " selected" : "") + '>lingkaran</option></select></td>' +
+      '<td><textarea class="a-koord" rows="2" style="min-width:240px" placeholder="lat,lng atau lat,lng;lat,lng;…">' + U.esc(a.koordinat || "") + '</textarea></td>' +
+      '<td><input class="a-radius angka" type="number" value="' + (a.radius || "") + '" style="max-width:80px"></td>' +
+      '<td class="pusat"><input class="a-aktif" type="checkbox"' + (a.aktif === false ? "" : " checked") + '></td>' +
+      '<td><button class="btn kecil merah a-hapus">×</button></td>';
+    tr.querySelector(".a-hapus").addEventListener("click", function () { tr.parentNode.removeChild(tr); });
+    $("area-body").appendChild(tr);
+  }
+  function simpanAreaSemua() {
+    var rows = $("area-body").querySelectorAll("tr");
+    var baris = [];
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var nama = r.querySelector(".a-nama").value.trim();
+      if (!nama) continue;
+      baris.push({
+        nama: nama, tipe: r.querySelector(".a-tipe").value,
+        koordinat: r.querySelector(".a-koord").value.trim(),
+        radius: Number(r.querySelector(".a-radius").value) || 0,
+        aktif: r.querySelector(".a-aktif").checked
+      });
+    }
+    if (!baris.length) { banner("area-pesan", "error", "Tambah minimal 1 area."); return; }
+    var btn = $("btn-area-simpan"); btn.disabled = true; btn.textContent = "Menyimpan…";
+    apost("simpanArea", { baris: baris }).then(function (res) {
+      banner("area-pesan", res && res.ok !== false ? "sukses" : "error", (res && res.pesan) || "Selesai.");
+      if (res && res.ok !== false) muatSemua();
+    }).catch(function (e) { banner("area-pesan", "error", e.message); })
+      .finally(function () { btn.disabled = false; btn.textContent = "Simpan Semua"; });
+  }
+  function opsiArea(terpilih) {
+    var o = "", found = false;
+    for (var i = 0; i < state.areaKerja.length; i++) {
+      var nm = state.areaKerja[i].nama;
+      o += '<option value="' + U.esc(nm) + '"' + (nm === terpilih ? " selected" : "") + '>' + U.esc(nm) + '</option>';
+      if (nm === terpilih) found = true;
+    }
+    if (!state.areaKerja.length) return '<option value="Kampus">Kampus</option>';
+    if (terpilih && !found) o = '<option value="' + U.esc(terpilih) + '" selected>' + U.esc(terpilih) + '</option>' + o;
+    return o;
   }
 
   // ---------- Perangkat ----------
@@ -466,6 +526,9 @@
     // Tarif
     $("btn-tarif-tambah").addEventListener("click", function () { barisTarif({}); });
     $("btn-tarif-simpan").addEventListener("click", simpanTarif);
+    // Area Kerja
+    $("btn-area-tambah").addEventListener("click", function () { barisArea({}); });
+    $("btn-area-simpan").addEventListener("click", simpanAreaSemua);
     // SPKL
     $("btn-spkl-baru").addEventListener("click", function () { formSpkl(null); });
     $("btn-spkl-batal").addEventListener("click", function () { $("spkl-form-latar").classList.add("hidden"); });
