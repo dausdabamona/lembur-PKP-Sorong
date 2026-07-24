@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dokumen Lembur — Poltek KP Sorong</title>
+  <link rel="stylesheet" href="css/style.css">
+  <style id="print-orient">@page{size:A4 portrait;margin:15mm}</style>
+</head>
+<body>
+  <header class="app-header no-print">
+    <span class="ikon">🖨</span>
+    <div><span class="judul">Generator Dokumen Lembur</span><span class="sub">Politeknik KP Sorong</span></div>
+  </header>
+
+  <main class="wrap no-print" style="max-width:1000px">
+    <!-- Login -->
+    <section class="kartu" id="login-card">
+      <h2>Masuk Admin</h2>
+      <div class="grid2">
+        <div><label>Email Admin</label><input id="a-email" type="email"></div>
+        <div><label>Password</label><input id="a-pw" type="password"></div>
+      </div>
+      <div style="margin-top:12px"><button class="btn" id="btn-login">Masuk</button></div>
+      <div id="login-pesan"></div>
+    </section>
+
+    <!-- Pemilih dokumen -->
+    <section class="kartu hidden" id="pemilih">
+      <h3>A. Blanko Manual (isi lalu cetak)</h3>
+      <div class="aksi-btn">
+        <button class="btn garis" data-dok="permohonan-individu">Permohonan Lembur (Individu)</button>
+        <button class="btn garis" data-dok="permohonan-kolektif">Permohonan Lembur (Kolektif)</button>
+      </div>
+
+      <h3 style="margin-top:16px">B. Dari SPKL Tercatat</h3>
+      <label for="pilih-spkl">Pilih SPKL</label>
+      <select id="pilih-spkl"><option value="">— memuat —</option></select>
+      <div class="aksi-btn" style="margin-top:10px">
+        <button class="btn garis" data-dok="spkl">Cetak SPKL</button>
+        <button class="btn garis" data-dok="laporan">Laporan Kegiatan + Foto</button>
+        <button class="btn garis" data-dok="hadir">Daftar Hadir</button>
+      </div>
+      <div id="pesan"></div>
+    </section>
+
+    <!-- Form manual -->
+    <section class="kartu hidden" id="form-area"></section>
+
+    <!-- Toolbar cetak -->
+    <div class="toolbar-cetak hidden" id="toolbar">
+      <button class="btn" id="btn-cetak">🖨 Cetak</button>
+      <button class="btn abu" id="btn-tutup">Tutup Pratinjau</button>
+      <span class="kecil muted">Periksa pratinjau lalu Cetak / Simpan sebagai PDF.</span>
+    </div>
+  </main>
+
+  <div id="area-cetak"></div>
+
+  <script src="js/config.js"></script>
+  <script src="js/util.js"></script>
+  <script src="js/dokumen.js"></script>
+</body>
+</html>
