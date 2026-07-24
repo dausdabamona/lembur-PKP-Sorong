@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rekap Lembur — Poltek KP Sorong</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="app-header">
+    <span class="ikon">🗂</span>
+    <div><span class="judul">Rekap Absen Lembur</span><span class="sub">Politeknik KP Sorong</span></div>
+  </header>
+
+  <main class="wrap" style="max-width:1100px">
+    <section class="kartu">
+      <div id="mode-info" class="kecil muted"></div>
+      <div class="grid2">
+        <div>
+          <label for="f-bulan">Bulan (Tanggal Lembur)</label>
+          <input type="month" id="f-bulan">
+        </div>
+        <div id="grup-peg" class="hidden">
+          <label for="f-peg">Pegawai</label>
+          <select id="f-peg"><option value="">Semua</option></select>
+        </div>
+      </div>
+
+      <details id="admin-box" style="margin-top:10px">
+        <summary class="kecil" style="cursor:pointer">🔑 Masuk sebagai Admin (untuk melihat semua & verifikasi)</summary>
+        <div class="grid2" style="margin-top:8px">
+          <div><label>Email Admin</label><input id="a-email" type="email"></div>
+          <div><label>Password</label><input id="a-pw" type="password"></div>
+        </div>
+        <button class="btn kecil" id="btn-admin" style="margin-top:8px">Muat sebagai Admin</button>
+      </details>
+
+      <div style="margin-top:12px" class="aksi-btn">
+        <button class="btn" id="btn-muat">Muat Data</button>
+        <button class="btn garis" id="btn-csv">⬇ Ekspor CSV</button>
+      </div>
+      <div id="pesan"></div>
+    </section>
+
+    <section class="kartu">
+      <div id="ringkas" class="kecil muted"></div>
+      <div class="tabel-bungkus"><div id="tabel"><p class="muted">Belum ada data. Klik “Muat Data”.</p></div></div>
+    </section>
+  </main>
+
+  <script src="js/config.js"></script>
+  <script src="js/util.js"></script>
+  <script src="js/rekap.js"></script>
+</body>
+</html>
