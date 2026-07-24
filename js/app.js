@@ -51,13 +51,13 @@
   }
 
   function rute(status, res) {
-    if (status === "aktif") { mulaiAbsen(res); return; }
+    if (status === "disetujui") { mulaiAbsen(res); return; }
     if (status === "pending") {
       $("pending-nama").textContent = (res && res.nama) || "";
       tampil("v-pending");
       return;
     }
-    if (status === "blokir") { tampil("v-blokir"); return; }
+    if (status === "diblokir") { tampil("v-blokir"); return; }
     muatDaftar();
   }
 
@@ -250,8 +250,8 @@
       var d = data[i];
       var key = d.noSpkl + "||" + d.tanggalLembur;
       if (!grup[key]) grup[key] = { noSpkl: d.noSpkl, tanggal: d.tanggalLembur, mulai: "", selesai: "", hasil: "", verif: "" };
-      if (d.jenis === "Mulai") grup[key].mulai = d.jam;
-      if (d.jenis === "Selesai") { grup[key].selesai = d.jam; grup[key].hasil = d.hasilKerja; grup[key].verif = d.verifikasi; }
+      if (d.jenis === "Mulai") grup[key].mulai = U.jam5(d.jam);
+      if (d.jenis === "Selesai") { grup[key].selesai = U.jam5(d.jam); grup[key].hasil = d.hasilKerja; grup[key].verif = d.verifikasi; }
     }
     var arr = [];
     for (var k in grup) if (grup.hasOwnProperty(k)) arr.push(grup[k]);

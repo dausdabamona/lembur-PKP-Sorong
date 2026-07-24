@@ -68,13 +68,12 @@
       var key = d.idPegawai + "||" + d.noSpkl + "||" + d.tanggalLembur;
       if (!grup[key]) grup[key] = {
         idPegawai: d.idPegawai, nama: d.nama, noSpkl: d.noSpkl, tanggalLembur: d.tanggalLembur,
-        hariLibur: d.hariLibur, jamMulai: "", jamSelesai: "", hasilKerja: "",
-        fotoMulai: "", fotoSelesai: "", verifikasi: "", rowVerif: 0
+        jamMulai: "", jamSelesai: "", hasilKerja: "", verifikasi: "", rowVerif: 0
       };
       var g = grup[key];
-      if (d.jenis === "Mulai") { g.jamMulai = d.jam; g.fotoMulai = d.fotoUrl; }
+      if (d.jenis === "Mulai") { g.jamMulai = U.jam5(d.jam); }
       if (d.jenis === "Selesai") {
-        g.jamSelesai = d.jam; g.fotoSelesai = d.fotoUrl; g.hasilKerja = d.hasilKerja;
+        g.jamSelesai = U.jam5(d.jam); g.hasilKerja = d.hasilKerja;
         g.verifikasi = d.verifikasi; g.rowVerif = d.rowIndex;
       }
     }
@@ -131,7 +130,7 @@
     var belum = 0;
     var h = '<table class="data"><thead><tr>' +
       '<th>Tgl Lembur</th><th>No SPKL</th><th>Nama</th><th>Mulai</th><th>Selesai</th><th>Durasi</th>' +
-      '<th>Hasil Kerja</th><th>Foto</th><th>Verifikasi</th>' + (state.admin ? '<th>Aksi</th>' : '') + '</tr></thead><tbody>';
+      '<th>Hasil Kerja</th><th>Verifikasi</th>' + (state.admin ? '<th>Aksi</th>' : '') + '</tr></thead><tbody>';
     for (var i = 0; i < data.length; i++) {
       var s = data[i];
       var lengkap = s.jamMulai && s.jamSelesai;
@@ -139,9 +138,6 @@
       if (lengkap && !verif) belum++;
       var badge = !lengkap ? '<span class="badge mulai">Belum selesai</span>'
         : verif ? '<span class="badge verif">✓ OK</span>' : '<span class="badge belum">Belum</span>';
-      var foto = (s.fotoMulai ? '<a href="' + U.esc(s.fotoMulai) + '" target="_blank">Mulai</a>' : '') +
-        (s.fotoMulai && s.fotoSelesai ? ' · ' : '') +
-        (s.fotoSelesai ? '<a href="' + U.esc(s.fotoSelesai) + '" target="_blank">Selesai</a>' : '');
       var aksi = "";
       if (state.admin) {
         aksi = lengkap
@@ -149,11 +145,11 @@
           : '<td class="muted kecil">—</td>';
       }
       h += '<tr' + (lengkap && !verif ? ' class="belum-verif"' : '') + '>' +
-        '<td>' + U.esc(U.tglPanjang(s.tanggalLembur)) + (s.hariLibur ? ' <span class="badge libur">Libur</span>' : '') + '</td>' +
+        '<td>' + U.esc(U.tglPanjang(s.tanggalLembur)) + '</td>' +
         '<td>' + U.esc(s.noSpkl) + '</td><td>' + U.esc(s.nama) + '</td>' +
         '<td>' + U.esc(s.jamMulai || "—") + '</td><td>' + U.esc(s.jamSelesai || "—") + '</td>' +
         '<td>' + U.esc(durasi(s)) + '</td>' +
-        '<td>' + U.esc(s.hasilKerja) + '</td><td class="kecil">' + foto + '</td>' +
+        '<td>' + U.esc(s.hasilKerja) + '</td>' +
         '<td class="pusat">' + badge + '</td>' + aksi + '</tr>';
     }
     h += "</tbody></table>";
@@ -180,11 +176,11 @@
   function ekspor() {
     var data = terfilter();
     if (!data.length) { banner("error", "Tidak ada data untuk diekspor."); return; }
-    var baris = [["Tanggal Lembur", "No SPKL", "Nama", "Jam Mulai", "Jam Selesai", "Durasi", "Hari Libur", "Hasil Kerja", "Verifikasi"]];
+    var baris = [["Tanggal Lembur", "No SPKL", "Nama", "Jam Mulai", "Jam Selesai", "Durasi", "Hasil Kerja", "Verifikasi"]];
     for (var i = 0; i < data.length; i++) {
       var s = data[i];
       baris.push([s.tanggalLembur, s.noSpkl, s.nama, s.jamMulai, s.jamSelesai, durasi(s),
-        s.hariLibur ? "Ya" : "Tidak", s.hasilKerja, s.verifikasi === "OK" ? "OK" : ""]);
+        s.hasilKerja, s.verifikasi === "OK" ? "OK" : ""]);
     }
     U.unduhCsv("rekap-lembur-" + ($("f-bulan").value || "semua") + ".csv", baris);
   }

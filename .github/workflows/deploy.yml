@@ -1,11 +1,13 @@
 name: Deploy ke GitHub Pages
 
-# Deploy situs statis e-Lembur ke GitHub Pages sekaligus menyuntik URL
-# Apps Script dari Secret APPS_SCRIPT_URL ke js/config.js.
+# Menyisipkan URL backend (rahasia) dari GitHub Secret APPS_SCRIPT_URL
+# ke js/config.js saat deploy, sehingga URL TIDAK tersimpan di kode sumber.
+# CATATAN: letakkan file ini di repo pada path .github/workflows/deploy.yml
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -18,43 +20,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-deploy:
+  deploy:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Suntik URL Apps Script ke config.js
+      - name: Sisipkan URL backend dari Secret
         env:
           APPS_SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
         run: |
           if [ -z "$APPS_SCRIPT_URL" ]; then
-            echo "PERINGATAN: Secret APPS_SCRIPT_URL kosong. Situs akan terpasang tetapi backend belum tersambung."
+            echo "::error::Secret APPS_SCRIPT_URL belum diisi. Buka Settings -> Secrets and variables -> Actions -> New repository secret."
+            exit 1
           fi
-          # Ganti penanda %%APPS_SCRIPT_URL%% dengan nilai secret (aman utk karakter '/').
-          python3 - "$APPS_SCRIPT_URL" <<'PY'
-          import io, os, sys
-          url = sys.argv[1] if len(sys.argv) > 1 else ""
-          path = "js/config.js"
-          with io.open(path, "r", encoding="utf-8") as f:
-              isi = f.read()
-          isi = isi.replace("%%APPS_SCRIPT_URL%%", url)
-          with io.open(path, "w", encoding="utf-8") as f:
-              f.write(isi)
-          print("URL backend disuntik ke", path)
-          PY
+          sed -i "s#__APPS_SCRIPT_URL__#${APPS_SCRIPT_URL}#g" js/config.js
+          echo "URL backend berhasil disisipkan ke js/config.js"
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
-      - name: Upload artifact
+      - name: Upload artifact situs
         uses: actions/upload-pages-artifact@v3
         with:
-          path: "."
+          path: .
 
       - name: Deploy ke GitHub Pages
-        id: deploy
+        id: deployment
         uses: actions/deploy-pages@v4

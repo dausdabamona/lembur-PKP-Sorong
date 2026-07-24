@@ -68,8 +68,8 @@
   function muatSemua() {
     apost("adminData", {}).then(function (res) {
       if (!res || res.ok === false) {
-        if (res && (res.error === "password_salah" || res.error === "email_salah")) { logout(); return; }
-        banner("kpi-grid", "error", (res && res.pesan) || "Gagal memuat data."); return;
+        // adminData hanya gagal bila email/password admin salah -> kembali ke login.
+        logout(); return;
       }
       state.pegawai = res.pegawai || [];
       state.tarif = res.tarif || [];
@@ -246,14 +246,14 @@
     if (!state.perangkat.length) h += '<tr><td colspan="5" class="muted">Belum ada perangkat.</td></tr>';
     for (var i = 0; i < state.perangkat.length; i++) {
       var p = state.perangkat[i];
-      var badge = p.status === "aktif" ? '<span class="badge aktif">Aktif</span>' :
+      var badge = p.status === "disetujui" ? '<span class="badge aktif">Disetujui</span>' :
         p.status === "pending" ? '<span class="badge pending">Menunggu</span>' :
           '<span class="badge blokir">Diblokir</span>';
       var aksi = '<div class="aksi-btn">';
-      if (p.status !== "aktif") aksi += '<button class="btn kecil hijau" data-dev="' + U.esc(p.deviceId) + '" data-aksi="aktif">Setujui</button>';
-      if (p.status !== "blokir") aksi += '<button class="btn kecil amber" data-dev="' + U.esc(p.deviceId) + '" data-aksi="blokir">Blokir</button>';
+      if (p.status !== "disetujui") aksi += '<button class="btn kecil hijau" data-dev="' + U.esc(p.deviceId) + '" data-aksi="disetujui">Setujui</button>';
+      if (p.status !== "diblokir") aksi += '<button class="btn kecil amber" data-dev="' + U.esc(p.deviceId) + '" data-aksi="diblokir">Blokir</button>';
       aksi += '<button class="btn kecil merah" data-dev="' + U.esc(p.deviceId) + '" data-aksi="hapus">Hapus</button></div>';
-      h += '<tr><td>' + U.esc(p.nama) + '</td><td>' + U.esc(p.pegawaiId) + '</td><td>' + badge + '</td><td>' + U.esc(p.waktuDaftar) + '</td><td>' + aksi + '</td></tr>';
+      h += '<tr><td>' + U.esc(p.nama) + '</td><td>' + U.esc(p.pegawaiId) + '</td><td>' + badge + '</td><td>' + U.esc(p.didaftarkan) + '</td><td>' + aksi + '</td></tr>';
     }
     h += "</tbody></table>";
     $("perangkat-tabel").innerHTML = h;

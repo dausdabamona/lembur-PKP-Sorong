@@ -61,13 +61,13 @@ admin. Logika teruji **13 kasus** di `test/logika-lembur.test.js`.
 
 Situs terbit di `https://dausdabamona.github.io/lembur-PKP-Sorong/`.
 
-> **Uji lokal:** ganti sementara `APPS_SCRIPT_URL: "%%APPS_SCRIPT_URL%%"` di
+> **Uji lokal:** ganti sementara `APPS_SCRIPT_URL: "__APPS_SCRIPT_URL__"` di
 > `js/config.js` dengan URL `/exec` Anda, lalu buka `index.html` lewat
 > server statis (mis. `python3 -m http.server`).
 
 ### 3. Konfigurasi awal admin
-Login admin (`admin.html`) — **password awal `admin123`** (email boleh
-dikosongkan pada login pertama):
+Login admin (`admin.html`) — **email `dausdaba@polikpsorong.ac.id` +
+password `admin123`** (nilai awal dari `setup()`; keduanya wajib cocok):
 1. **⚙️ Pengaturan → ganti password** (WAJIB) & isi email admin.
 2. **👥 Pegawai** — tambah data pegawai (PNS/PPPK/PPNPN/PJLP).
 3. **💰 Tarif** — isi tarif **sesuai SBM tahun anggaran berjalan** (PMK SBM).

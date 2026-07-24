@@ -151,8 +151,41 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
   }
 
+  /** "HH:mm:ss" -> "HH:mm" (jam dari backend memakai detik). */
+  function jam5(s) { return String(s == null ? "" : s).slice(0, 5); }
+
+  /* ============================================================
+   *  Lapisan kompatibilitas dengan config.js resmi.
+   *  config.js resmi memakai API.post(payloadTunggal) & amplop
+   *  { status:"success"/"error", message }. Halaman ini memakai
+   *  API.post(action, payload) serta membaca res.ok / res.pesan,
+   *  jadi kita bungkus di sini (satu tempat) tanpa mengubah backend.
+   * ============================================================ */
+  if (typeof API !== "undefined" && API && typeof API.post === "function") {
+    var _postAsli = API.post.bind(API);
+    API.post = function (aksiAtauPayload, payload) {
+      var body;
+      if (typeof aksiAtauPayload === "string") { body = payload || {}; body.action = aksiAtauPayload; }
+      else { body = aksiAtauPayload || {}; }
+      return _postAsli(body).then(function (res) {
+        if (res && typeof res === "object") {
+          if (res.ok === undefined) res.ok = (res.status === "success");
+          if (res.pesan === undefined) res.pesan = res.message;
+        }
+        return res;
+      });
+    };
+    window.API = API;
+  }
+  if (typeof CONFIG !== "undefined" && CONFIG) {
+    if (!CONFIG.KEY_DEVICE) CONFIG.KEY_DEVICE = "lembur_device_id";
+    if (!CONFIG.KEY_ADMIN_DEVICE) CONFIG.KEY_ADMIN_DEVICE = "lembur_admin_device";
+    window.CONFIG = CONFIG;
+  }
+  if (typeof getDeviceId !== "undefined") window.getDeviceId = getDeviceId;
+
   window.Util = {
-    esc: esc, rupiah: rupiah, ribuan: ribuan,
+    esc: esc, rupiah: rupiah, ribuan: ribuan, jam5: jam5,
     tglPanjang: tglPanjang, bulanPanjang: bulanPanjang,
     akhirPekan: akhirPekan, durasiTeks: durasiTeks, bulanIni: bulanIni,
     kompresFoto: kompresFoto, ambilLokasi: ambilLokasi, unduhCsv: unduhCsv,

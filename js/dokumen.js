@@ -190,7 +190,7 @@
       var dt = det[i];
       var pg = peg[String(dt.idPegawai)] || {};
       trs += '<tr><td class="pusat">' + (i + 1) + '</td>' +
-        '<td>' + U.esc(pg.nama || dt.idPegawai) + '<br><span style="font-size:9pt">' + U.esc(pg.nip || "") + '</span></td>' +
+        '<td>' + U.esc(dt.nama || dt.idPegawai) + '<br><span style="font-size:9pt">' + U.esc(pg.nip || "") + '</span></td>' +
         '<td>' + U.esc(pg.jabatan || "") + '</td>' +
         '<td class="pusat">' + U.esc(U.tglPanjang(dt.tanggal)) + '</td>' +
         '<td class="pusat">' + U.esc(dt.rencanaMulai) + '–' + U.esc(dt.rencanaSelesai) + (dt.hariLibur ? '<br><span style="font-size:8pt">(hari libur)</span>' : '') + '</td>' +
@@ -211,8 +211,9 @@
 
   // ============ B4. LAPORAN KEGIATAN + FOTO ============
   function dokLaporan(d) {
-    var sesi = pasangkanAbsen(d.absen || []);
+    var sesi = pasangkanAbsen(d.absen || [], d.foto || {});
     var peg = d.pegawai || {};
+    var namaPpk = state.pengaturan.namaPpk, nipPpk = state.pengaturan.nipPpk;
 
     // Surat pengantar.
     var pengantar = '<div class="lembar">' + kop() +
@@ -224,7 +225,7 @@
       'berdasarkan SPKL Nomor <b>' + U.esc(d.spkl.noSpkl) + '</b> beserta lampiran dokumentasi foto kegiatan. ' +
       'Mohon dapat digunakan sebagai bahan verifikasi dan proses pembayaran uang lembur sesuai ketentuan.</p>' +
       '<p style="margin-top:8px">Demikian disampaikan, atas perhatiannya diucapkan terima kasih.</p>' +
-      blokTtdSatu("Pejabat Pembuat Komitmen", d.namaPpk, d.nipPpk) +
+      blokTtdSatu("Pejabat Pembuat Komitmen", namaPpk, nipPpk) +
       '<div class="putus"></div></div>';
 
     // Laporan tabel realisasi.
@@ -255,7 +256,7 @@
     if (fotoHtml) {
       laporan += '<h3 style="margin-top:18px">Lampiran: Dokumentasi Foto Tagging</h3><div class="foto-grid">' + fotoHtml + '</div>';
     }
-    laporan += blokTtdSatu("Pejabat Pembuat Komitmen", d.namaPpk, d.nipPpk) + '</div>';
+    laporan += blokTtdSatu("Pejabat Pembuat Komitmen", namaPpk, nipPpk) + '</div>';
 
     tampilCetak(pengantar + laporan, false);
   }
@@ -266,7 +267,7 @@
 
   // ============ B5. DAFTAR HADIR ============
   function dokHadir(d) {
-    var sesi = pasangkanAbsen(d.absen || []);
+    var sesi = pasangkanAbsen(d.absen || [], d.foto || {});
     var trs = "";
     for (var i = 0; i < sesi.length; i++) {
       var s = sesi[i];
@@ -281,21 +282,23 @@
       '<div class="nomor-dok">SPKL Nomor: ' + U.esc(d.spkl.noSpkl) + '</div>' +
       '<table class="kotak"><thead><tr><th>No</th><th>Nama</th><th>Tanggal</th><th>Jam Mulai</th><th>Paraf</th><th>Jam Selesai</th><th>Paraf</th></tr></thead><tbody>' +
       (trs || '<tr><td colspan="7" class="pusat">Belum ada realisasi absen.</td></tr>') + '</tbody></table>' +
-      blokTtdSatu("Pejabat Pembuat Komitmen", d.namaPpk, d.nipPpk) +
+      blokTtdSatu("Pejabat Pembuat Komitmen", state.pengaturan.namaPpk, state.pengaturan.nipPpk) +
       '</div>';
     tampilCetak(h, false);
   }
 
   // ============ PASANGKAN ABSEN -> SESI ============
-  function pasangkanAbsen(absen) {
+  // foto: peta {"idPegawai|tanggalLembur|Jenis" -> url} dari dataDokumen.
+  function pasangkanAbsen(absen, foto) {
+    foto = foto || {};
     var grup = {};
     for (var i = 0; i < absen.length; i++) {
       var a = absen[i];
       var key = a.idPegawai + "||" + a.tanggalLembur;
       if (!grup[key]) grup[key] = { idPegawai: a.idPegawai, nama: a.nama, tanggalLembur: a.tanggalLembur, jamMulai: "", jamSelesai: "", hasilKerja: "", fotoMulai: "", fotoSelesai: "", verifikasi: "" };
       var g = grup[key];
-      if (a.jenis === "Mulai") { g.jamMulai = a.jam; g.fotoMulai = a.fotoUrl; }
-      if (a.jenis === "Selesai") { g.jamSelesai = a.jam; g.fotoSelesai = a.fotoUrl; g.hasilKerja = a.hasilKerja; g.verifikasi = a.verifikasi; }
+      if (a.jenis === "Mulai") { g.jamMulai = U.jam5(a.jam); g.fotoMulai = foto[a.idPegawai + "|" + a.tanggalLembur + "|Mulai"] || ""; }
+      if (a.jenis === "Selesai") { g.jamSelesai = U.jam5(a.jam); g.fotoSelesai = foto[a.idPegawai + "|" + a.tanggalLembur + "|Selesai"] || ""; g.hasilKerja = a.hasilKerja; g.verifikasi = a.verifikasi; }
     }
     var arr = [];
     for (var k in grup) if (grup.hasOwnProperty(k)) arr.push(grup[k]);

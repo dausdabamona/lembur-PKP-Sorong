@@ -63,7 +63,7 @@
   function renderRincian() {
     var d = state.data, r = d.rincian || [];
     var belum = 0;
-    for (var i = 0; i < r.length; i++) if (r[i].lengkap && r[i].verifikasi !== "OK") belum++;
+    for (var i = 0; i < r.length; i++) if (r[i].jamSelesai && r[i].verifikasi !== "OK") belum++;
 
     var ringkas = r.length + " sesi";
     if (belum > 0) ringkas += " — " + belum + " sesi belum diverifikasi";
@@ -81,20 +81,22 @@
 
     for (var j = 0; j < r.length; j++) {
       var s = r[j];
-      var golJenis = (s.golongan && s.golongan !== "-") ? (s.jenis + " " + s.golongan) : s.jenis;
-      var badge = !s.lengkap ? '<span class="badge mulai">Tdk lengkap</span>'
+      var lengkap = !!s.jamSelesai;
+      var bruto = (s.uangLembur || 0) + (s.uangMakan || 0);
+      var golJenis = (s.golongan && s.golongan !== "-") ? (s.jenisPegawai + " " + s.golongan) : s.jenisPegawai;
+      var badge = !lengkap ? '<span class="badge mulai">Tdk lengkap</span>'
         : s.verifikasi === "OK" ? '<span class="badge verif">✓</span>' : '<span class="badge belum">Belum</span>';
       var catatan = s.catatan ? '<span style="color:#b45309;font-weight:600">' + U.esc(s.catatan) + '</span>' : '';
-      h += '<tr' + (s.lengkap && s.verifikasi !== "OK" ? ' class="belum-verif"' : '') + '>' +
-        '<td>' + s.no + '</td><td>' + U.esc(s.nama) + '</td><td>' + U.esc(golJenis) + '</td>' +
-        '<td class="kecil">' + U.esc(s.noSpkl) + '</td><td>' + U.esc(U.tglPanjang(s.tanggal)) + '</td>' +
+      h += '<tr' + (lengkap && s.verifikasi !== "OK" ? ' class="belum-verif"' : '') + '>' +
+        '<td>' + (j + 1) + '</td><td>' + U.esc(s.nama) + '</td><td>' + U.esc(golJenis) + '</td>' +
+        '<td class="kecil">' + U.esc(s.noSpkl) + '</td><td>' + U.esc(U.tglPanjang(s.tanggalLembur)) + '</td>' +
         '<td class="pusat">' + (s.hariLibur ? "Ya" : "") + '</td>' +
-        '<td>' + U.esc(s.jamMulai || "—") + '–' + U.esc(s.jamSelesai || "—") + '</td>' +
+        '<td>' + U.esc(U.jam5(s.jamMulai) || "—") + '–' + U.esc(U.jam5(s.jamSelesai) || "—") + '</td>' +
         '<td class="angka">' + U.durasiTeks(s.durasiMenit) + '</td>' +
         '<td class="angka">' + s.jamDibayar + '</td>' +
         '<td class="angka">' + U.ribuan(s.uangLembur) + '</td>' +
         '<td class="angka">' + U.ribuan(s.uangMakan) + '</td>' +
-        '<td class="angka">' + U.ribuan(s.bruto) + '</td>' +
+        '<td class="angka">' + U.ribuan(bruto) + '</td>' +
         '<td class="angka">' + U.ribuan(s.pph) + '</td>' +
         '<td class="angka">' + U.ribuan(s.netto) + '</td>' +
         '<td class="kecil">' + catatan + '</td>' +
@@ -109,7 +111,7 @@
     var d = state.data, n = d.nominatif || [];
     $("ringkas").innerHTML = n.length + " pegawai";
 
-    var tot = { jmlSesi: 0, totalJam: 0, uangLembur: 0, uangMakan: 0, bruto: 0, pph: 0, netto: 0 };
+    var tot = { sesi: 0, totalJam: 0, uangLembur: 0, uangMakan: 0, bruto: 0, pph: 0, netto: 0 };
     var h = '<div class="lembar">' + kop("DAFTAR NOMINATIF UANG LEMBUR");
     h += '<table class="kotak"><thead><tr>' +
       '<th>No</th><th>Nama / NIP</th><th>Gol</th><th>Jabatan</th><th>Sesi</th><th>Jam</th>' +
@@ -117,24 +119,25 @@
       '</tr></thead><tbody>';
     for (var i = 0; i < n.length; i++) {
       var p = n[i];
-      tot.jmlSesi += p.jmlSesi; tot.totalJam += p.totalJam; tot.uangLembur += p.uangLembur;
-      tot.uangMakan += p.uangMakan; tot.bruto += p.bruto; tot.pph += p.pph; tot.netto += p.netto;
-      h += '<tr><td class="pusat">' + p.no + '</td>' +
+      var bruto = (p.uangLembur || 0) + (p.uangMakan || 0);
+      tot.sesi += p.sesi; tot.totalJam += p.totalJam; tot.uangLembur += p.uangLembur;
+      tot.uangMakan += p.uangMakan; tot.bruto += bruto; tot.pph += p.pph; tot.netto += p.netto;
+      h += '<tr><td class="pusat">' + (i + 1) + '</td>' +
         '<td>' + U.esc(p.nama) + '<br><span style="font-size:9pt">' + U.esc(p.nip || "") + '</span></td>' +
-        '<td class="pusat">' + U.esc(p.golongan || p.jenis) + '</td>' +
+        '<td class="pusat">' + U.esc(p.golongan || p.jenisPegawai) + '</td>' +
         '<td>' + U.esc(p.jabatan || "") + '</td>' +
-        '<td class="pusat">' + p.jmlSesi + '</td>' +
+        '<td class="pusat">' + p.sesi + '</td>' +
         '<td class="pusat">' + p.totalJam + '</td>' +
         '<td class="kanan">' + U.ribuan(p.uangLembur) + '</td>' +
         '<td class="kanan">' + U.ribuan(p.uangMakan) + '</td>' +
-        '<td class="kanan">' + U.ribuan(p.bruto) + '</td>' +
+        '<td class="kanan">' + U.ribuan(bruto) + '</td>' +
         '<td class="kanan">' + U.ribuan(p.pph) + '</td>' +
         '<td class="kanan">' + U.ribuan(p.netto) + '</td>' +
         '<td style="width:70px">' + (i + 1) + '.</td></tr>';
     }
     if (!n.length) h += '<tr><td colspan="12" style="text-align:center">Tidak ada data.</td></tr>';
     h += '<tr class="total"><td colspan="4" class="kanan"><b>TOTAL</b></td>' +
-      '<td class="pusat">' + tot.jmlSesi + '</td><td class="pusat">' + tot.totalJam + '</td>' +
+      '<td class="pusat">' + tot.sesi + '</td><td class="pusat">' + tot.totalJam + '</td>' +
       '<td class="kanan">' + U.ribuan(tot.uangLembur) + '</td>' +
       '<td class="kanan">' + U.ribuan(tot.uangMakan) + '</td>' +
       '<td class="kanan">' + U.ribuan(tot.bruto) + '</td>' +
@@ -174,9 +177,9 @@
       var r = state.data.rincian || [];
       for (i = 0; i < r.length; i++) {
         var s = r[i];
-        baris.push([s.no, s.nama, (s.golongan && s.golongan !== "-" ? s.jenis + " " + s.golongan : s.jenis), s.noSpkl, s.tanggal,
-          s.hariLibur ? "Ya" : "Tidak", s.jamMulai, s.jamSelesai, s.durasiMenit, s.jamDibayar,
-          s.uangLembur, s.uangMakan, s.bruto, s.pph, s.netto, s.catatan, s.verifikasi === "OK" ? "OK" : ""]);
+        baris.push([i + 1, s.nama, (s.golongan && s.golongan !== "-" ? s.jenisPegawai + " " + s.golongan : s.jenisPegawai), s.noSpkl, s.tanggalLembur,
+          s.hariLibur ? "Ya" : "Tidak", U.jam5(s.jamMulai), U.jam5(s.jamSelesai), s.durasiMenit, s.jamDibayar,
+          s.uangLembur, s.uangMakan, (s.uangLembur || 0) + (s.uangMakan || 0), s.pph, s.netto, s.catatan, s.verifikasi === "OK" ? "OK" : ""]);
       }
       U.unduhCsv("perhitungan-" + state.data.bulan + ".csv", baris);
     } else {
@@ -184,8 +187,8 @@
       var n = state.data.nominatif || [];
       for (i = 0; i < n.length; i++) {
         var p = n[i];
-        baris.push([p.no, p.nama, p.nip, p.golongan || p.jenis, p.jabatan, p.jmlSesi, p.totalJam,
-          p.uangLembur, p.uangMakan, p.bruto, p.pph, p.netto]);
+        baris.push([i + 1, p.nama, p.nip, p.golongan || p.jenisPegawai, p.jabatan, p.sesi, p.totalJam,
+          p.uangLembur, p.uangMakan, (p.uangLembur || 0) + (p.uangMakan || 0), p.pph, p.netto]);
       }
       U.unduhCsv("nominatif-" + state.data.bulan + ".csv", baris);
     }

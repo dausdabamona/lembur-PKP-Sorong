@@ -1,1150 +1,768 @@
-/**
- * e-Lembur — Poltek KP Sorong
- * Backend Google Apps Script (Web App) + Google Sheets.
- *
- * Aplikasi = PENCATAT lembur + GENERATOR dokumen sesuai SOP PM-SMM-03-002.
- * Persetujuan TIDAK digital: SPKL dicatat admin SETELAH ditandatangani
- * Direktur; pegawai hanya bisa absen bila namanya ada di SPKL aktif.
- *
- * Cara pasang (ringkas):
- *   1. Buka Sheet backend -> Ekstensi -> Apps Script -> tempel file ini.
- *   2. Jalankan fungsi setup() SATU KALI (memberi izin Drive + membuat sheet).
- *   3. Deploy -> New deployment -> Web app
- *      (Execute as: Me; Who has access: Anyone) -> salin URL /exec.
- *
- * Kontrak API: seluruh permintaan lewat doPost, body JSON, selalu ada
- * "action" dan "deviceId". Aksi admin butuh "email" + "password".
- */
-
-"use strict";
-
 /* ============================================================
- *  KONSTANTA & DEFAULT
- * ============================================================ */
+   BACKEND e-LEMBUR — Google Apps Script
+   Politeknik KP Sorong — berbasis SOP PM-SMM-03-002
+   (Lembur & Uang Makan Lembur), diperluas utk PNS/PPPK/PPNPN/PJLP
+   ------------------------------------------------------------
+   Model (keputusan final):
+   - Aplikasi = PENCATAT + GENERATOR DOKUMEN. Persetujuan lembur
+     tetap manual/ttd basah sesuai SOP; aplikasi mengawal bukti.
+   - Pegawai hanya bisa absen lembur bila tercantum dalam SPKL
+     yang dicatat admin (kontrol: lembur atas perintah tertulis).
+   - Absen lembur = MULAI dan SELESAI, wajib foto tagging + GPS.
+     Saat SELESAI wajib mengisi hasil kerja (utk laporan).
+   - Perhitungan otomatis: durasi -> jam penuh (pembulatan ke
+     bawah) -> batas maks/hari (hari kerja vs libur) -> uang
+     lembur (tarif per jenis pegawai/golongan) + uang makan
+     lembur (>= 2 jam, maks 1x/hari) - PPh 21 final per golongan.
+     Batas mingguan (14 jam) ditandai (flag), tidak memotong.
+   - Identitas berbasis perangkat (tanpa login), pola sama dgn
+     aplikasi Absen Satpam.
+   ------------------------------------------------------------
+   PASANG: Sheet baru > Ekstensi > Apps Script > tempel file ini
+   > jalankan setup sekali > Deploy Web app (Me / Anyone) > salin
+   URL /exec ke Secret APPS_SCRIPT_URL di GitHub.
+   ============================================================ */
 
-var SH = {
-  PEGAWAI: "Pegawai",
-  PERANGKAT: "Perangkat",
-  SPKL: "SPKL",
-  SPKL_DETAIL: "SpklDetail",
-  ABSEN: "Absen",
-  TARIF: "Tarif",
-  PENGATURAN: "Pengaturan"
-};
+const TZ = "GMT+9"; // WIT
 
-var HEADER = {
-  Pegawai: ["id", "nama", "nip", "jenis", "golongan", "jabatan", "unit", "aktif"],
-  Perangkat: ["deviceId", "pegawaiId", "nama", "status", "waktuDaftar"],
-  SPKL: ["noSpkl", "tanggalSpkl", "sifat", "uraian", "pemberiPerintah", "status", "waktuInput"],
-  SpklDetail: ["noSpkl", "idPegawai", "tanggal", "rencanaMulai", "rencanaSelesai", "hariLibur", "alasan"],
-  Absen: ["waktu", "idPegawai", "nama", "noSpkl", "tanggalLembur", "jenis", "jam", "hariLibur", "hasilKerja", "lat", "lng", "akurasi", "fotoUrl", "verifikasi"],
-  Tarif: ["kode", "jenis", "golongan", "tarifKerja", "tarifLibur", "uangMakan", "pph", "keterangan"],
-  Pengaturan: ["kunci", "nilai"]
-};
+const SHEET_PEGAWAI = "Pegawai";
+const SHEET_PERANGKAT = "Perangkat";
+const SHEET_SPKL = "SPKL";
+const SHEET_SPKL_DETAIL = "SPKLDetail";
+const SHEET_ABSEN = "AbsenLembur";
+const SHEET_TARIF = "Tarif";
+const FOLDER_NAME = "Foto Lembur";
 
-var PENGATURAN_DEFAULT = {
-  password: "admin123",
-  emailAdmin: "",
-  lat: "",
-  lng: "",
-  radius: "200",
-  abaikanLokasi: "true",
-  namaInstansi: "Politeknik Kelautan dan Perikanan Sorong",
-  namaDirektur: "",
-  nipDirektur: "",
-  namaKasubag: "",
-  nipKasubag: "",
-  namaPpk: "",
-  nipPpk: "",
-  maxJamKerja: "3",
-  maxJamLibur: "8",
-  maxJamMinggu: "14",
-  minMenitMakan: "120",
-  folderFoto: ""
-};
+const JENIS_PEGAWAI = ["PNS", "PPPK", "PPNPN", "PJLP"];
 
-/* jenis, kode, golongan, pph default -> diseed dengan tarif Rp 0. */
-var TARIF_SEED = [
-  ["PNS-I", "PNS", "I", 0, 0, 0, 0, "Isi sesuai SBM TA berjalan"],
-  ["PNS-II", "PNS", "II", 0, 0, 0, 0, "Isi sesuai SBM TA berjalan"],
-  ["PNS-III", "PNS", "III", 0, 0, 0, 5, "PPh 21 final 5% (gol III)"],
-  ["PNS-IV", "PNS", "IV", 0, 0, 0, 15, "PPh 21 final 15% (gol IV)"],
-  ["PPPK", "PPPK", "-", 0, 0, 0, 0, "Isi sesuai SBM TA berjalan"],
-  ["PPNPN", "PPNPN", "-", 0, 0, 0, 0, "Umumnya hanya uang makan lembur"],
-  ["PJLP", "PJLP", "-", 0, 0, 0, 0, "Hanya bila diatur dalam SPK/kontrak"]
+const HEADER_PEGAWAI = ["ID", "Nama", "NIP/ID", "Jenis Pegawai", "Golongan", "Jabatan", "Unit", "Aktif"];
+const HEADER_PERANGKAT = ["Device ID", "ID Pegawai", "Nama", "Status", "Didaftarkan", "Diperbarui"];
+const HEADER_SPKL = ["No SPKL", "Tanggal SPKL", "Sifat", "Uraian Tugas", "Pemberi Perintah", "Status", "Dibuat"];
+const HEADER_SPKL_DETAIL = ["No SPKL", "ID Pegawai", "Nama", "Tanggal Lembur", "Rencana Mulai", "Rencana Selesai", "Hari Libur", "Alasan"];
+const HEADER_ABSEN = [
+  "Timestamp", "Device ID", "ID Pegawai", "Nama", "No SPKL", "Tanggal Lembur",
+  "Jenis", "Tanggal", "Jam", "Foto", "Latitude", "Longitude", "Akurasi (m)",
+  "Jarak (m)", "Link Lokasi", "Hasil Kerja", "Verifikasi"
+];
+const HEADER_TARIF = ["Kode", "Jenis Pegawai", "Golongan", "Tarif/Jam Hari Kerja (Rp)", "Tarif/Jam Hari Libur (Rp)", "Uang Makan Lembur (Rp)", "PPh21 (%)", "Keterangan"];
+
+/* Seed tarif: STRUKTUR baris siap pakai, NILAI Rp WAJIB diisi admin
+   sesuai SBM tahun anggaran berjalan (PMK SBM terbaru). PPh21 final
+   uang lembur PNS: Gol I-II 0%, III 5%, IV 15% (PP 80/2010). */
+const SEED_TARIF = [
+  ["PNS-I",   "PNS",   "I",  0, 0, 0, 0,  "Isi sesuai SBM TA berjalan"],
+  ["PNS-II",  "PNS",   "II", 0, 0, 0, 0,  "Isi sesuai SBM TA berjalan"],
+  ["PNS-III", "PNS",   "III",0, 0, 0, 5,  "Isi sesuai SBM TA berjalan"],
+  ["PNS-IV",  "PNS",   "IV", 0, 0, 0, 15, "Isi sesuai SBM TA berjalan"],
+  ["PPPK",    "PPPK",  "-",  0, 0, 0, 0,  "Samakan dgn golongan PNS setara bila ada"],
+  ["PPNPN",   "PPNPN", "-",  0, 0, 0, 0,  "Sesuai ketentuan satker (uang makan lembur)"],
+  ["PJLP",    "PJLP",  "-",  0, 0, 0, 0,  "Hanya bila diatur dlm SPK ybs"]
 ];
 
-/* ============================================================
- *  LOGIKA-MURNI (dapat diuji di Node — jangan pakai layanan GAS di sini)
- *  Blok di antara penanda BEGIN/END diekstrak oleh test/logika-lembur.test.js.
- * ============================================================ */
+const DEFAULT_MAX_JAM_KERJA = 3;    // maks jam lembur/hari (hari kerja) — SOP
+const DEFAULT_MAX_JAM_LIBUR = 8;    // maks jam lembur/hari (hari libur) — atur di pengaturan
+const DEFAULT_MAX_JAM_MINGGU = 14;  // maks jam lembur/minggu — SOP (flag saja)
+const DEFAULT_MIN_MENIT_MAKAN = 120; // uang makan lembur: minimal 2 jam berturut-turut
 
-// ===== BEGIN LOGIKA-MURNI =====
-function angka_(v, d) {
-  var n = Number(v);
-  if (!isFinite(n)) return (typeof d === "number" ? d : 0);
-  return n;
+/* ====================== SETUP ============================== */
+function setup() {
+  getSheetPegawai(); getSheetPerangkat(); getSheetSpkl();
+  getSheetSpklDetail(); getSheetAbsen(); getSheetTarif();
+  perbaikiHeader();
+  seedDataAwal();
+  const p = props();
+  if (!p.getProperty("ADMIN_EMAIL")) p.setProperty("ADMIN_EMAIL", "dausdaba@polikpsorong.ac.id");
+  if (!p.getProperty("ADMIN_PASSWORD")) p.setProperty("ADMIN_PASSWORD", "admin123");
+  if (!p.getProperty("ABAIKAN_LOKASI")) p.setProperty("ABAIKAN_LOKASI", "true");
+  if (!p.getProperty("MAX_JAM_KERJA")) p.setProperty("MAX_JAM_KERJA", String(DEFAULT_MAX_JAM_KERJA));
+  if (!p.getProperty("MAX_JAM_LIBUR")) p.setProperty("MAX_JAM_LIBUR", String(DEFAULT_MAX_JAM_LIBUR));
+  if (!p.getProperty("MAX_JAM_MINGGU")) p.setProperty("MAX_JAM_MINGGU", String(DEFAULT_MAX_JAM_MINGGU));
+  if (!p.getProperty("MIN_MENIT_MAKAN")) p.setProperty("MIN_MENIT_MAKAN", String(DEFAULT_MIN_MENIT_MAKAN));
+  if (!p.getProperty("NAMA_INSTANSI")) p.setProperty("NAMA_INSTANSI", "Politeknik Kelautan dan Perikanan Sorong");
+  if (!p.getProperty("NAMA_DIREKTUR")) p.setProperty("NAMA_DIREKTUR", "");
+  if (!p.getProperty("NIP_DIREKTUR")) p.setProperty("NIP_DIREKTUR", "");
+  if (!p.getProperty("NAMA_KASUBAG")) p.setProperty("NAMA_KASUBAG", "");
+  if (!p.getProperty("NIP_KASUBAG")) p.setProperty("NIP_KASUBAG", "");
+  if (!p.getProperty("NAMA_PPK")) p.setProperty("NAMA_PPK", "Firdaus Dabamona");
+  if (!p.getProperty("NIP_PPK")) p.setProperty("NIP_PPK", "");
+  Logger.log("Setup selesai. Password admin awal: " + p.getProperty("ADMIN_PASSWORD"));
 }
 
-/** Selisih menit antara dua waktu (Date atau ISO string), tak pernah negatif.
- *  Lembur lintas tengah malam ditangani karena memakai timestamp penuh. */
-function menitAntara(mulai, selesai) {
-  var a = (mulai instanceof Date) ? mulai : new Date(mulai);
-  var b = (selesai instanceof Date) ? selesai : new Date(selesai);
-  var ms = b.getTime() - a.getTime();
-  if (ms < 0) ms = 0;
-  return Math.floor(ms / 60000);
-}
-
-/**
- * Hitung satu sesi lembur (Mulai–Selesai).
- * @param {Object} sesi    {mulai, selesai} ATAU {durasiMenit}; {hariLibur}
- * @param {Object} tarif   {tarifKerja, tarifLibur, uangMakan, pph}
- * @param {Object} aturan  {maxJamKerja, maxJamLibur, maxJamMinggu, minMenitMakan}
- * @param {Object} konteks {jamTerpakaiHariIni, makanTerpakaiHariIni, jamMingguSebelum}
- * @return {Object} rincian perhitungan sesi.
- */
-function hitungSesi(sesi, tarif, aturan, konteks) {
-  sesi = sesi || {};
-  tarif = tarif || {};
-  aturan = aturan || {};
-  konteks = konteks || {};
-
-  var hariLibur = !!sesi.hariLibur;
-  var durasiMenit = (typeof sesi.durasiMenit === "number")
-    ? sesi.durasiMenit
-    : menitAntara(sesi.mulai, sesi.selesai);
-
-  // Durasi -> jam penuh (pembulatan ke bawah).
-  var jamPenuh = Math.floor(durasiMenit / 60);
-
-  // Batas maksimum per hari (kerja vs libur), memperhitungkan jam yang
-  // sudah dibayar dari sesi lain pada hari yang sama.
-  var maxHari = hariLibur ? angka_(aturan.maxJamLibur, 8) : angka_(aturan.maxJamKerja, 3);
-  var terpakai = angka_(konteks.jamTerpakaiHariIni, 0);
-  var tersedia = Math.max(0, maxHari - terpakai);
-  var jamDibayar = Math.min(jamPenuh, tersedia);
-
-  var catatan = [];
-  if (jamPenuh > jamDibayar) {
-    catatan.push("Melebihi batas " + maxHari + " jam/hari (" +
-      (hariLibur ? "libur" : "kerja") + "); dibayar " + jamDibayar + " jam");
-  }
-
-  // Uang lembur = jam dibayar x tarif per jam sesuai jenis hari.
-  var tarifJam = hariLibur ? angka_(tarif.tarifLibur, 0) : angka_(tarif.tarifKerja, 0);
-  var uangLembur = jamDibayar * tarifJam;
-
-  // Uang makan lembur: durasi >= batas (default 120 menit), maks 1x/hari.
-  var minMakan = angka_(aturan.minMenitMakan, 120);
-  var uangMakan = 0;
-  if (durasiMenit >= minMakan) {
-    if (konteks.makanTerpakaiHariIni) {
-      catatan.push("Uang makan sudah diberikan hari ini (maks 1x/hari)");
-    } else {
-      uangMakan = angka_(tarif.uangMakan, 0);
-    }
-  }
-
-  // PPh 21 final: persen per golongan, dikenakan atas uang lembur.
-  var pphPersen = angka_(tarif.pph, 0);
-  var pph = Math.round(uangLembur * pphPersen / 100);
-
-  var bruto = uangLembur + uangMakan;
-  var netto = bruto - pph;
-
-  // Batas 14 jam/minggu: hanya penanda, tidak memotong pembayaran.
-  var maxMinggu = angka_(aturan.maxJamMinggu, 14);
-  var jamMingguSebelum = angka_(konteks.jamMingguSebelum, 0);
-  var lewatMinggu = (jamMingguSebelum + jamDibayar) > maxMinggu;
-  if (lewatMinggu) {
-    catatan.push("Akumulasi > " + maxMinggu + " jam/minggu (tidak memotong pembayaran)");
-  }
-
-  return {
-    durasiMenit: durasiMenit,
-    jamPenuh: jamPenuh,
-    jamDibayar: jamDibayar,
-    tarifJam: tarifJam,
-    uangLembur: uangLembur,
-    uangMakan: uangMakan,
-    pph: pph,
-    pphPersen: pphPersen,
-    bruto: bruto,
-    netto: netto,
-    hariLibur: hariLibur,
-    dapatMakan: uangMakan > 0,
-    lewatMinggu: lewatMinggu,
-    catatan: catatan
-  };
-}
-// ===== END LOGIKA-MURNI =====
-
-/* ============================================================
- *  ROUTER WEB APP
- * ============================================================ */
-
-function doGet() {
-  return ContentService
-    .createTextOutput(JSON.stringify({ ok: true, app: "e-Lembur Poltek KP Sorong", ts: new Date().toISOString() }))
-    .setMimeType(ContentService.MimeType.JSON);
-}
-
+/* ====================== ROUTING =========================== */
 function doPost(e) {
-  var res;
   try {
-    var body = (e && e.postData && e.postData.contents) ? JSON.parse(e.postData.contents) : {};
-    res = rute_(body || {});
-    if (res && res.ok === undefined) res.ok = true;
+    const data = JSON.parse(e.postData.contents);
+    switch (data.action) {
+      case "listPegawai":        return listPegawaiPublik();
+      case "daftarPerangkat":    return daftarPerangkat(data);
+      case "cekPerangkat":       return cekPerangkat(data);
+      case "spklSaya":           return spklSaya(data);
+      case "absenLembur":        return absenLembur(data);
+      case "rekapLembur":        return rekapLembur(data);
+      case "adminLogin":         return adminLogin(data);
+      case "adminData":          return adminData(data);
+      case "simpanPegawai":      return simpanPegawai(data);
+      case "setStatusPerangkat": return setStatusPerangkat(data);
+      case "hapusPerangkat":     return hapusPerangkat(data);
+      case "adminSpkl":          return adminSpkl(data);
+      case "simpanSpkl":         return simpanSpkl(data);
+      case "setStatusSpkl":      return setStatusSpkl(data);
+      case "simpanTarif":        return simpanTarif(data);
+      case "setVerifikasi":      return setVerifikasi(data);
+      case "dataDokumen":        return dataDokumen(data);
+      case "dataPerhitungan":    return dataPerhitunganApi(data);
+      case "simpanPengaturan":   return simpanPengaturan(data);
+      default:
+        return jsonOutput({ status: "error", message: "Aksi tidak dikenal: " + data.action });
+    }
   } catch (err) {
-    res = { ok: false, error: "server_error", pesan: String(err && err.message ? err.message : err) };
-  }
-  return ContentService
-    .createTextOutput(JSON.stringify(res))
-    .setMimeType(ContentService.MimeType.JSON);
-}
-
-function rute_(body) {
-  var action = body.action || "";
-  switch (action) {
-    case "listPegawai": return aksiListPegawai_(body);
-    case "daftarPerangkat": return aksiDaftarPerangkat_(body);
-    case "cekPerangkat": return aksiCekPerangkat_(body);
-    case "spklSaya": return aksiSpklSaya_(body);
-    case "absenLembur": return aksiAbsenLembur_(body);
-    case "rekapLembur": return aksiRekapLembur_(body);
-    case "adminLogin": return aksiAdminLogin_(body);
-    case "adminData": return aksiAdminData_(body);
-    case "simpanPegawai": return aksiSimpanPegawai_(body);
-    case "setStatusPerangkat": return aksiSetStatusPerangkat_(body);
-    case "hapusPerangkat": return aksiHapusPerangkat_(body);
-    case "adminSpkl": return aksiAdminSpkl_(body);
-    case "simpanSpkl": return aksiSimpanSpkl_(body);
-    case "setStatusSpkl": return aksiSetStatusSpkl_(body);
-    case "simpanTarif": return aksiSimpanTarif_(body);
-    case "setVerifikasi": return aksiSetVerifikasi_(body);
-    case "dataDokumen": return aksiDataDokumen_(body);
-    case "dataPerhitungan": return aksiDataPerhitungan_(body);
-    case "simpanPengaturan": return aksiSimpanPengaturan_(body);
-    default: return { ok: false, error: "aksi_tidak_dikenal", pesan: "Aksi tidak dikenal: " + action };
+    return jsonOutput({ status: "error", message: String(err && err.message ? err.message : err) });
   }
 }
+function doGet() { return jsonOutput({ status: "success", message: "API e-Lembur aktif." }); }
 
-/* ============================================================
- *  HELPER SPREADSHEET
- * ============================================================ */
-
-function ss_() {
-  return SpreadsheetApp.getActiveSpreadsheet();
+/* ====================== PEGAWAI ========================== */
+function getPegawai() {
+  const values = getSheetPegawai().getDataRange().getValues();
+  values.shift();
+  return values.map(function (r, i) {
+    return {
+      rowIndex: i + 2, id: String(r[0]).trim(), nama: String(r[1] || "").trim(),
+      nip: String(r[2] || ""), jenis: String(r[3] || ""), golongan: String(r[4] || ""),
+      jabatan: r[5] || "", unit: r[6] || "", aktif: String(r[7] || "ya") === "ya"
+    };
+  }).filter(function (x) { return x.id; });
+}
+function cariPegawai(id) { return getPegawai().filter(function (x) { return x.id === String(id).trim(); })[0] || null; }
+function listPegawaiPublik() {
+  const out = getPegawai().filter(function (x) { return x.aktif; })
+    .map(function (x) { return { id: x.id, nama: x.nama, jenis: x.jenis, unit: x.unit }; });
+  return jsonOutput({ status: "success", pegawai: out });
+}
+function simpanPegawai(data) {
+  if (!cekAdmin(data)) return jsonOutput({ status: "error", message: "Email atau password admin salah." });
+  const id = String(data.id || "").trim(), nama = String(data.nama || "").trim();
+  if (!id || !nama) return jsonOutput({ status: "error", message: "ID & nama pegawai wajib diisi." });
+  if (JENIS_PEGAWAI.indexOf(data.jenis) === -1) return jsonOutput({ status: "error", message: "Jenis pegawai harus salah satu: " + JENIS_PEGAWAI.join("/") });
+  const sheet = getSheetPegawai();
+  const existing = cariPegawai(id);
+  const row = [id, nama, data.nip || "", data.jenis, data.golongan || "-", data.jabatan || "", data.unit || "", data.aktif === false ? "tidak" : "ya"];
+  if (existing) sheet.getRange(existing.rowIndex, 1, 1, row.length).setValues([row]);
+  else sheet.appendRow(row);
+  return jsonOutput({ status: "success", message: "Data pegawai tersimpan." });
 }
 
-function sheet_(nama) {
-  var s = ss_().getSheetByName(nama);
-  if (!s) {
-    s = ss_().insertSheet(nama);
-    var h = HEADER[nama];
-    if (h) s.getRange(1, 1, 1, h.length).setValues([h]).setFontWeight("bold");
-  }
-  return s;
+/* ====================== PERANGKAT ======================== */
+function daftarPerangkat(data) {
+  if (!data.deviceId) return jsonOutput({ status: "error", message: "ID perangkat wajib." });
+  const peg = cariPegawai(data.pegawaiId || "");
+  if (!peg || !peg.aktif) return jsonOutput({ status: "error", message: "Pilih nama pegawai yang valid." });
+  const ada = cariPerangkat(data.deviceId);
+  if (ada) return jsonOutput({ status: "success", deviceStatus: ada.status, message: "Perangkat sudah terdaftar (" + ada.status + ")." });
+  const now = new Date();
+  getSheetPerangkat().appendRow([String(data.deviceId), peg.id, peg.nama, "pending", now, now]);
+  return jsonOutput({ status: "success", deviceStatus: "pending", message: "Pendaftaran terkirim. Menunggu persetujuan admin." });
+}
+function cekPerangkat(data) {
+  const dev = cariPerangkat(data.deviceId);
+  if (!dev) return jsonOutput({ status: "success", terdaftar: false });
+  return jsonOutput({ status: "success", terdaftar: true, deviceStatus: dev.status, pegawaiId: dev.pegawaiId, nama: dev.nama });
+}
+function getDataPerangkat() {
+  const values = getSheetPerangkat().getDataRange().getValues();
+  values.shift();
+  return values.map(function (r, i) {
+    return { rowIndex: i + 2, deviceId: String(r[0]), pegawaiId: String(r[1] || ""), nama: r[2], status: r[3], didaftarkan: r[4] };
+  });
+}
+function cariPerangkat(deviceId) {
+  if (!deviceId) return null;
+  return getDataPerangkat().filter(function (d) { return d.deviceId === String(deviceId); })[0] || null;
+}
+function setStatusPerangkat(data) {
+  if (!cekAdmin(data)) return jsonOutput({ status: "error", message: "Email atau password admin salah." });
+  if (["pending", "disetujui", "diblokir"].indexOf(data.statusBaru) === -1) return jsonOutput({ status: "error", message: "Status tidak valid." });
+  const dev = cariPerangkat(data.deviceId);
+  if (!dev) return jsonOutput({ status: "error", message: "Perangkat tidak ditemukan." });
+  getSheetPerangkat().getRange(dev.rowIndex, 4).setValue(data.statusBaru);
+  getSheetPerangkat().getRange(dev.rowIndex, 6).setValue(new Date());
+  return jsonOutput({ status: "success", message: "Status diperbarui." });
+}
+function hapusPerangkat(data) {
+  if (!cekAdmin(data)) return jsonOutput({ status: "error", message: "Email atau password admin salah." });
+  const dev = cariPerangkat(data.deviceId);
+  if (!dev) return jsonOutput({ status: "error", message: "Perangkat tidak ditemukan." });
+  getSheetPerangkat().deleteRow(dev.rowIndex);
+  return jsonOutput({ status: "success", message: "Perangkat dihapus." });
 }
 
-/** Baca seluruh baris sebagai array objek + nomor baris fisik (_row). */
-function bacaObjek_(nama) {
-  var s = sheet_(nama);
-  var lastRow = s.getLastRow();
-  var head = HEADER[nama];
-  if (lastRow < 2) return [];
-  var values = s.getRange(2, 1, lastRow - 1, head.length).getValues();
-  var out = [];
-  for (var i = 0; i < values.length; i++) {
-    var o = { _row: i + 2 };
-    for (var j = 0; j < head.length; j++) o[head[j]] = values[i][j];
-    out.push(o);
+/* ====================== SPKL ============================= */
+function getSpklSemua() {
+  const values = getSheetSpkl().getDataRange().getValues();
+  values.shift();
+  return values.map(function (r, i) {
+    return {
+      rowIndex: i + 2, noSpkl: String(r[0]).trim(),
+      tanggalSpkl: r[1] instanceof Date ? fmt(r[1], "yyyy-MM-dd") : String(r[1] || "").substring(0, 10),
+      sifat: r[2] || "Kolektif", uraian: r[3] || "", pemberiPerintah: r[4] || "",
+      status: r[5] || "aktif",
+      dibuat: r[6] instanceof Date ? fmt(r[6], "yyyy-MM-dd HH:mm") : String(r[6] || "")
+    };
+  }).filter(function (x) { return x.noSpkl; });
+}
+function getSpklDetailSemua() {
+  const values = getSheetSpklDetail().getDataRange().getValues();
+  values.shift();
+  return values.map(function (r, i) {
+    return {
+      rowIndex: i + 2, noSpkl: String(r[0]).trim(), idPegawai: String(r[1]).trim(), nama: r[2] || "",
+      tanggal: r[3] instanceof Date ? fmt(r[3], "yyyy-MM-dd") : String(r[3] || "").substring(0, 10),
+      rencanaMulai: jamStr(r[4]), rencanaSelesai: jamStr(r[5]),
+      hariLibur: String(r[6] || "tidak") === "ya", alasan: r[7] || ""
+    };
+  }).filter(function (x) { return x.noSpkl && x.idPegawai; });
+}
+function jamStr(v) {
+  if (v instanceof Date) return fmt(v, "HH:mm");
+  const m = String(v == null ? "" : v).match(/(\d{1,2})[:.](\d{2})/);
+  return m ? (pad2(parseInt(m[1], 10)) + ":" + m[2]) : "";
+}
+
+function adminSpkl(data) {
+  if (!cekAdmin(data)) return jsonOutput({ status: "error", message: "Email atau password admin salah." });
+  return jsonOutput({ status: "success", spkl: getSpklSemua(), detail: getSpklDetailSemua() });
+}
+
+function simpanSpkl(data) {
+  // Membuat/menimpa satu SPKL beserta seluruh baris detailnya.
+  if (!cekAdmin(data)) return jsonOutput({ status: "error", message: "Email atau password admin salah." });
+  const noSpkl = String(data.noSpkl || "").trim();
+  if (!noSpkl) return jsonOutput({ status: "error", message: "Nomor SPKL wajib diisi." });
+  if (!data.tanggalSpkl || !/^\d{4}-\d{2}-\d{2}$/.test(data.tanggalSpkl)) return jsonOutput({ status: "error", message: "Tanggal SPKL tidak valid." });
+  if (!data.detail || !data.detail.length) return jsonOutput({ status: "error", message: "Minimal satu baris pegawai pada SPKL." });
+  for (var i = 0; i < data.detail.length; i++) {
+    const d = data.detail[i];
+    if (!cariPegawai(d.idPegawai)) return jsonOutput({ status: "error", message: "Pegawai tidak ditemukan: " + d.idPegawai });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.tanggal || "")) return jsonOutput({ status: "error", message: "Tanggal lembur tidak valid pada baris " + (i + 1) });
   }
+  const shS = getSheetSpkl(), shD = getSheetSpklDetail();
+  // Hapus entri lama dgn nomor sama (edit = timpa), dari bawah agar index aman.
+  const vs = shS.getDataRange().getValues();
+  for (var r = vs.length - 1; r >= 1; r--) if (String(vs[r][0]).trim() === noSpkl) shS.deleteRow(r + 1);
+  const vd = shD.getDataRange().getValues();
+  for (var r2 = vd.length - 1; r2 >= 1; r2--) if (String(vd[r2][0]).trim() === noSpkl) shD.deleteRow(r2 + 1);
+  const now = new Date();
+  shS.appendRow([noSpkl, data.tanggalSpkl, data.sifat === "Individu" ? "Individu" : "Kolektif",
+    String(data.uraian || "").trim(), String(data.pemberiPerintah || "").trim(), "aktif", now]);
+  data.detail.forEach(function (d) {
+    const peg = cariPegawai(d.idPegawai);
+    shD.appendRow([noSpkl, peg.id, peg.nama, d.tanggal, jamStr(d.rencanaMulai), jamStr(d.rencanaSelesai),
+      d.hariLibur ? "ya" : "tidak", String(d.alasan || "").trim()]);
+  });
+  return jsonOutput({ status: "success", message: "SPKL " + noSpkl + " tersimpan (" + data.detail.length + " baris pegawai)." });
+}
+
+function setStatusSpkl(data) {
+  if (!cekAdmin(data)) return jsonOutput({ status: "error", message: "Email atau password admin salah." });
+  if (["aktif", "selesai", "batal"].indexOf(data.statusBaru) === -1) return jsonOutput({ status: "error", message: "Status tidak valid." });
+  const s = getSpklSemua().filter(function (x) { return x.noSpkl === String(data.noSpkl).trim(); })[0];
+  if (!s) return jsonOutput({ status: "error", message: "SPKL tidak ditemukan." });
+  getSheetSpkl().getRange(s.rowIndex, 6).setValue(data.statusBaru);
+  return jsonOutput({ status: "success", message: "Status SPKL diperbarui." });
+}
+
+/* SPKL yang relevan utk pegawai perangkat ini (utk pilihan saat absen). */
+function spklSaya(data) {
+  const dev = cariPerangkat(data.deviceId);
+  if (!dev) return jsonOutput({ status: "error", code: "belum_daftar", message: "Perangkat belum terdaftar." });
+  if (dev.status !== "disetujui") return jsonOutput({ status: "error", code: dev.status, message: "Perangkat berstatus '" + dev.status + "'." });
+  const now = new Date();
+  const hariIni = fmt(now, "yyyy-MM-dd"), kemarin = tambahHari(hariIni, -1);
+  const aktif = {};
+  getSpklSemua().forEach(function (s) { if (s.status === "aktif") aktif[s.noSpkl] = s; });
+  const milikku = getSpklDetailSemua().filter(function (d) {
+    return d.idPegawai === dev.pegawaiId && aktif[d.noSpkl] && (d.tanggal === hariIni || d.tanggal === kemarin);
+  }).map(function (d) {
+    const s = aktif[d.noSpkl];
+    return { noSpkl: d.noSpkl, tanggal: d.tanggal, rencanaMulai: d.rencanaMulai, rencanaSelesai: d.rencanaSelesai,
+      hariLibur: d.hariLibur, alasan: d.alasan, uraian: s.uraian };
+  });
+  // Status absen berjalan: adakah Mulai tanpa Selesai?
+  const buka = absenTerbuka(dev.pegawaiId);
+  return jsonOutput({ status: "success", nama: dev.nama, pegawaiId: dev.pegawaiId, spkl: milikku,
+    absenTerbuka: buka ? { noSpkl: buka.noSpkl, tanggalLembur: buka.tanggalLembur, jamMulai: buka.jam } : null });
+}
+
+/* ====================== ABSEN LEMBUR ===================== */
+function getAbsenSemua() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_ABSEN);
+  if (!sheet) return [];
+  const values = sheet.getDataRange().getValues();
+  values.shift();
+  return values.map(function (r, i) {
+    return {
+      rowIndex: i + 2, idPegawai: String(r[2]), nama: r[3], noSpkl: String(r[4]),
+      tanggalLembur: r[5] instanceof Date ? fmt(r[5], "yyyy-MM-dd") : String(r[5] || "").substring(0, 10),
+      jenis: String(r[6]),
+      tanggal: r[7] instanceof Date ? fmt(r[7], "yyyy-MM-dd") : String(r[7] || "").substring(0, 10),
+      jam: r[8] instanceof Date ? fmt(r[8], "HH:mm:ss") : String(r[8] || ""),
+      hasilKerja: r[15] || "", verifikasi: String(r[16] || "")
+    };
+  });
+}
+function absenTerbuka(idPegawai) {
+  // Mulai terakhir yang belum punya pasangan Selesai (per pegawai+SPKL+tanggal lembur).
+  const rows = getAbsenSemua().filter(function (a) { return a.idPegawai === String(idPegawai); });
+  const kunci = {};
+  rows.forEach(function (a) {
+    const k = a.noSpkl + "|" + a.tanggalLembur;
+    if (!kunci[k]) kunci[k] = { mulai: null, selesai: null, noSpkl: a.noSpkl, tanggalLembur: a.tanggalLembur };
+    if (a.jenis === "Mulai") kunci[k].mulai = a;
+    else if (a.jenis === "Selesai") kunci[k].selesai = a;
+  });
+  const buka = Object.keys(kunci).map(function (k) { return kunci[k]; })
+    .filter(function (x) { return x.mulai && !x.selesai; })
+    .sort(function (a, b) { return a.tanggalLembur < b.tanggalLembur ? 1 : -1; })[0];
+  return buka ? { noSpkl: buka.noSpkl, tanggalLembur: buka.tanggalLembur, jam: buka.mulai.jam } : null;
+}
+
+function absenLembur(data) {
+  const dev = cariPerangkat(data.deviceId);
+  if (!dev) return jsonOutput({ status: "error", code: "belum_daftar", message: "Perangkat belum terdaftar." });
+  if (dev.status !== "disetujui") return jsonOutput({ status: "error", code: dev.status, message: "Perangkat berstatus '" + dev.status + "'. Hubungi admin." });
+  if (!data.foto) return jsonOutput({ status: "error", message: "Foto tagging wajib diambil saat absen lembur." });
+
+  const set = getPengaturan();
+  let jarak = "";
+  if (!set.abaikanLokasi) {
+    if (isNaN(set.lat) || isNaN(set.lng) || !set.radius) return jsonOutput({ status: "error", message: "Lokasi kampus belum diatur oleh admin." });
+    if (!data.lat || !data.lng) return jsonOutput({ status: "error", message: "Lokasi GPS wajib diambil." });
+    jarak = haversine(data.lat, data.lng, set.lat, set.lng);
+    if (jarak > set.radius) return jsonOutput({ status: "error", message: "Absen ditolak: Anda di luar area kampus (±" + Math.round(jarak) + " m, maksimal " + set.radius + " m)." });
+  } else if (data.lat && data.lng && !isNaN(set.lat) && !isNaN(set.lng)) {
+    jarak = haversine(data.lat, data.lng, set.lat, set.lng);
+  }
+
+  const now = new Date();
+  const buka = absenTerbuka(dev.pegawaiId);
+  let noSpkl, tanggalLembur, jenis;
+
+  if (buka) {
+    // Ada Mulai yang belum ditutup -> absen ini = Selesai.
+    jenis = "Selesai"; noSpkl = buka.noSpkl; tanggalLembur = buka.tanggalLembur;
+    if (!data.hasilKerja || !String(data.hasilKerja).trim()) {
+      return jsonOutput({ status: "error", code: "butuh_hasil", message: "Isi hasil kerja lembur sebelum absen Selesai (wajib untuk laporan)." });
+    }
+  } else {
+    // Absen Mulai: wajib menunjuk SPKL yang mencantumkan pegawai ini.
+    jenis = "Mulai"; noSpkl = String(data.noSpkl || "").trim();
+    if (!noSpkl) return jsonOutput({ status: "error", message: "Pilih SPKL terlebih dahulu." });
+    const spkl = getSpklSemua().filter(function (s) { return s.noSpkl === noSpkl; })[0];
+    if (!spkl) return jsonOutput({ status: "error", message: "SPKL tidak ditemukan." });
+    if (spkl.status !== "aktif") return jsonOutput({ status: "error", message: "SPKL " + noSpkl + " berstatus '" + spkl.status + "'." });
+    const hariIni = fmt(now, "yyyy-MM-dd"), kemarin = tambahHari(hariIni, -1);
+    const det = getSpklDetailSemua().filter(function (d) {
+      return d.noSpkl === noSpkl && d.idPegawai === dev.pegawaiId && (d.tanggal === hariIni || d.tanggal === kemarin);
+    }).sort(function (a, b) { return a.tanggal < b.tanggal ? 1 : -1; })[0];
+    if (!det) return jsonOutput({ status: "error", message: "Anda tidak tercantum dalam SPKL " + noSpkl + " untuk hari ini. Hubungi bagian kepegawaian." });
+    tanggalLembur = det.tanggal;
+    const sudah = getAbsenSemua().filter(function (a) {
+      return a.idPegawai === dev.pegawaiId && a.noSpkl === noSpkl && a.tanggalLembur === tanggalLembur && a.jenis === "Mulai";
+    })[0];
+    if (sudah) return jsonOutput({ status: "error", message: "Anda sudah absen Mulai untuk SPKL ini (" + sudah.jam + ") dan sudah ditutup. Satu tanggal lembur = satu sesi." });
+  }
+
+  const fotoUrl = simpanFoto(data.foto, dev.nama, jenis === "Mulai" ? "mulai" : "selesai", now);
+  const linkLok = (data.lat && data.lng) ? "https://maps.google.com/?q=" + data.lat + "," + data.lng : "";
+  getSheetAbsen().appendRow([
+    now, dev.deviceId, dev.pegawaiId, dev.nama, noSpkl, tanggalLembur,
+    jenis, fmt(now, "yyyy-MM-dd"), fmt(now, "HH:mm:ss"), fotoUrl,
+    data.lat || "", data.lng || "", data.akurasi || "",
+    jarak === "" ? "" : Math.round(jarak), linkLok,
+    jenis === "Selesai" ? String(data.hasilKerja).trim() : "", ""
+  ]);
+  return jsonOutput({
+    status: "success",
+    jenis: jenis,
+    message: "Absen " + jenis + " lembur tercatat (" + fmt(now, "HH:mm") + " WIT, SPKL " + noSpkl + ", tanggal lembur " + tanggalLembur + ")." +
+      (jenis === "Mulai" ? " Jangan lupa absen Selesai + isi hasil kerja setelah lembur berakhir." : "")
+  });
+}
+
+function rekapLembur(data) {
+  const isAdmin = data.adminPassword && data.adminPassword === getAdminPassword();
+  let rows = getAbsenSemua();
+  if (!isAdmin) {
+    const dev = cariPerangkat(data.deviceId);
+    const idSaya = dev ? String(dev.pegawaiId) : "";
+    rows = rows.filter(function (a) { return idSaya && a.idPegawai === idSaya; });
+  }
+  return jsonOutput({ status: "success", isAdmin: !!isAdmin, data: rows.map(function (a) {
+    return { idPegawai: a.idPegawai, nama: a.nama, noSpkl: a.noSpkl, tanggalLembur: a.tanggalLembur,
+      jenis: a.jenis, tanggal: a.tanggal, jam: a.jam, hasilKerja: a.hasilKerja, verifikasi: a.verifikasi, rowIndex: a.rowIndex };
+  }) });
+}
+
+function setVerifikasi(data) {
+  // Verifikator BAU menandai baris absen: "OK" (sah) / "" (batal tanda).
+  if (!cekAdmin(data)) return jsonOutput({ status: "error", message: "Email atau password admin salah." });
+  const rowIndex = parseInt(data.rowIndex, 10);
+  if (!rowIndex || rowIndex < 2) return jsonOutput({ status: "error", message: "Baris tidak valid." });
+  getSheetAbsen().getRange(rowIndex, 17).setValue(data.ok ? "OK" : "");
+  return jsonOutput({ status: "success", message: "Tanda verifikasi diperbarui." });
+}
+
+/* ====================== PERHITUNGAN ======================
+   Logika murni dipisah agar bisa diuji (lihat test/logika-lembur.test.js). */
+function pad2(n) { return n < 10 ? "0" + n : "" + n; }
+function ymdKeDayNum(ymd) {
+  const p = ymd.split("-").map(Number);
+  return Math.round(Date.UTC(p[0], p[1] - 1, p[2]) / 86400000);
+}
+function tambahHari(ymd, n) {
+  const p = ymd.split("-").map(Number);
+  const d = new Date(Date.UTC(p[0], p[1] - 1, p[2] + n));
+  return d.getUTCFullYear() + "-" + pad2(d.getUTCMonth() + 1) + "-" + pad2(d.getUTCDate());
+}
+function jamKeMenit(hms) {
+  const m = String(hms || "").match(/(\d{1,2}):(\d{2})/);
+  return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : null;
+}
+function menitAbsolut(ymd, menit) { return ymdKeDayNum(ymd) * 1440 + menit; }
+/* Nomor minggu ISO utk batas mingguan. */
+function isoMinggu(ymd) {
+  const p = ymd.split("-").map(Number);
+  const d = new Date(Date.UTC(p[0], p[1] - 1, p[2]));
+  const hari = (d.getUTCDay() + 6) % 7; // Senin=0
+  d.setUTCDate(d.getUTCDate() - hari + 3); // Kamis pada minggu yang sama
+  const awalTahun = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const noMinggu = Math.ceil((((d - awalTahun) / 86400000) + 1) / 7);
+  return d.getUTCFullYear() + "-W" + pad2(noMinggu);
+}
+
+/* hitungSesi: dari pasangan absen -> durasi & komponen pembayaran.
+   sesi = { tanggalLembur, mulai:{tanggal,jam}, selesai:{tanggal,jam}|null, hariLibur }
+   tarif = { tarifKerja, tarifLibur, uangMakan, pph }
+   aturan = { maxJamKerja, maxJamLibur, minMenitMakan } */
+function hitungSesi(sesi, tarif, aturan) {
+  const out = { durasiMenit: 0, jamPenuh: 0, jamDibayar: 0, uangLembur: 0, uangMakan: 0, pphPersen: tarif.pph || 0, pph: 0, netto: 0, catatan: [] };
+  if (!sesi.selesai) { out.catatan.push("Tidak lengkap: absen Selesai tidak ada — tidak dihitung."); return out; }
+  const mAbs = menitAbsolut(sesi.mulai.tanggal, jamKeMenit(sesi.mulai.jam));
+  const sAbs = menitAbsolut(sesi.selesai.tanggal, jamKeMenit(sesi.selesai.jam));
+  const durasi = sAbs - mAbs;
+  if (durasi <= 0) { out.catatan.push("Durasi tidak valid (Selesai <= Mulai) — tidak dihitung."); return out; }
+  if (durasi > 16 * 60) { out.catatan.push("Durasi > 16 jam — periksa data, tidak dihitung."); return out; }
+  out.durasiMenit = durasi;
+  out.jamPenuh = Math.floor(durasi / 60); // jam penuh, pembulatan ke bawah
+  const maxJam = sesi.hariLibur ? aturan.maxJamLibur : aturan.maxJamKerja;
+  out.jamDibayar = Math.min(out.jamPenuh, maxJam);
+  if (out.jamPenuh > maxJam) out.catatan.push("Melebihi batas " + maxJam + " jam/hari — dipotong ke " + maxJam + " jam.");
+  const perJam = sesi.hariLibur ? (tarif.tarifLibur || 0) : (tarif.tarifKerja || 0);
+  out.uangLembur = out.jamDibayar * perJam;
+  if (durasi >= aturan.minMenitMakan) out.uangMakan = tarif.uangMakan || 0; // maks 1x per sesi/hari
+  const bruto = out.uangLembur + out.uangMakan;
+  out.pph = Math.round(bruto * (out.pphPersen / 100));
+  out.netto = bruto - out.pph;
   return out;
 }
 
-function konfigSemua_() {
-  var rows = bacaObjek_(SH.PENGATURAN);
-  var cfg = {};
-  var k;
-  for (k in PENGATURAN_DEFAULT) if (PENGATURAN_DEFAULT.hasOwnProperty(k)) cfg[k] = PENGATURAN_DEFAULT[k];
-  for (var i = 0; i < rows.length; i++) {
-    if (rows[i].kunci) cfg[rows[i].kunci] = rows[i].nilai;
-  }
-  return cfg;
-}
-
-function konfigSet_(kunci, nilai) {
-  var s = sheet_(SH.PENGATURAN);
-  var rows = bacaObjek_(SH.PENGATURAN);
-  for (var i = 0; i < rows.length; i++) {
-    if (rows[i].kunci === kunci) {
-      s.getRange(rows[i]._row, 2).setValue(nilai);
-      return;
-    }
-  }
-  s.appendRow([kunci, nilai]);
-}
-
-function boolStr_(v) {
-  return (v === true || v === "true" || v === "TRUE" || v === 1 || v === "1") ? true : false;
-}
-
-/* ============================================================
- *  SETUP (jalankan sekali)
- * ============================================================ */
-
-function setup() {
-  // Buat semua sheet + header.
-  var nama;
-  for (nama in SH) if (SH.hasOwnProperty(nama)) sheet_(SH[nama]);
-
-  // Seed Pengaturan (hanya kunci yang belum ada).
-  var cfgAda = {};
-  var rows = bacaObjek_(SH.PENGATURAN);
-  for (var i = 0; i < rows.length; i++) cfgAda[rows[i].kunci] = true;
-  var k;
-  for (k in PENGATURAN_DEFAULT) {
-    if (PENGATURAN_DEFAULT.hasOwnProperty(k) && !cfgAda[k]) {
-      sheet_(SH.PENGATURAN).appendRow([k, PENGATURAN_DEFAULT[k]]);
-    }
-  }
-
-  // Seed Tarif bila masih kosong.
-  if (bacaObjek_(SH.TARIF).length === 0) {
-    var t = sheet_(SH.TARIF);
-    for (var j = 0; j < TARIF_SEED.length; j++) t.appendRow(TARIF_SEED[j]);
-  }
-
-  // Siapkan folder foto di Drive.
-  folderFoto_();
-
-  return "Setup selesai. Sheet & folder foto siap. Password admin awal: admin123 (WAJIB diganti).";
-}
-
-/* ============================================================
- *  FOTO (Drive)
- * ============================================================ */
-
-function folderFoto_() {
-  var cfg = konfigSemua_();
-  if (cfg.folderFoto) {
-    try { return DriveApp.getFolderById(cfg.folderFoto); } catch (e) { /* buat ulang */ }
-  }
-  var folder = DriveApp.createFolder("Foto e-Lembur - Poltek KP Sorong");
-  konfigSet_("folderFoto", folder.getId());
-  return folder;
-}
-
-function simpanFoto_(dataUrl, namaFile) {
-  if (!dataUrl) return "";
-  var m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(String(dataUrl));
-  if (!m) return "";
-  var blob = Utilities.newBlob(Utilities.base64Decode(m[2]), m[1], namaFile || "foto.jpg");
-  var file = folderFoto_().createFile(blob);
-  try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
-  return "https://drive.google.com/uc?export=view&id=" + file.getId();
-}
-
-/* ============================================================
- *  UTIL WAKTU (zona waktu spreadsheet, mis. Asia/Jayapura)
- * ============================================================ */
-
-function tz_() { return ss_().getSpreadsheetTimeZone() || "Asia/Jayapura"; }
-function fmtTgl_(d) { return Utilities.formatDate(d, tz_(), "yyyy-MM-dd"); }
-function fmtJam_(d) { return Utilities.formatDate(d, tz_(), "HH:mm"); }
-
-/* ============================================================
- *  AKSI: PEGAWAI & PERANGKAT
- * ============================================================ */
-
-function aksiListPegawai_(body) {
-  var rows = bacaObjek_(SH.PEGAWAI);
-  var out = [];
-  for (var i = 0; i < rows.length; i++) {
-    if (!boolStr_(rows[i].aktif)) continue;
-    out.push({ id: rows[i].id, nama: rows[i].nama, jenis: rows[i].jenis, unit: rows[i].unit });
-  }
-  return { pegawai: out };
-}
-
-function perangkatByDevice_(deviceId) {
-  if (!deviceId) return null;
-  var rows = bacaObjek_(SH.PERANGKAT);
-  for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i].deviceId) === String(deviceId)) return rows[i];
-  }
-  return null;
-}
-
-function pegawaiById_(id) {
-  var rows = bacaObjek_(SH.PEGAWAI);
-  for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i].id) === String(id)) return rows[i];
-  }
-  return null;
-}
-
-function aksiDaftarPerangkat_(body) {
-  var deviceId = body.deviceId;
-  var pegawaiId = body.pegawaiId;
-  if (!deviceId) return { ok: false, error: "tanpa_device", pesan: "deviceId kosong." };
-  if (!pegawaiId) return { ok: false, error: "tanpa_pegawai", pesan: "Pilih nama pegawai dulu." };
-  var peg = pegawaiById_(pegawaiId);
-  if (!peg) return { ok: false, error: "pegawai_tidak_ada", pesan: "Pegawai tidak ditemukan." };
-
-  var ada = perangkatByDevice_(deviceId);
-  var s = sheet_(SH.PERANGKAT);
-  if (ada) {
-    s.getRange(ada._row, 2).setValue(pegawaiId);
-    s.getRange(ada._row, 3).setValue(peg.nama);
-    if (ada.status === "blokir") s.getRange(ada._row, 4).setValue("pending");
-  } else {
-    s.appendRow([deviceId, pegawaiId, peg.nama, "pending", new Date()]);
-  }
-  return { deviceStatus: "pending", pesan: "Pendaftaran dikirim. Menunggu persetujuan admin." };
-}
-
-function aksiCekPerangkat_(body) {
-  var p = perangkatByDevice_(body.deviceId);
-  if (!p) return { terdaftar: false, deviceStatus: "belum", pegawaiId: "", nama: "" };
-  return {
-    terdaftar: true,
-    deviceStatus: p.status,
-    pegawaiId: p.pegawaiId,
-    nama: p.nama
-  };
-}
-
-/* ============================================================
- *  AKSI: SPKL SAYA + ABSEN
- * ============================================================ */
-
-/** Perangkat harus terdaftar & aktif, kembalikan pegawaiId. */
-function pegawaiDariDevice_(deviceId) {
-  var p = perangkatByDevice_(deviceId);
-  if (!p) return { error: "belum_daftar", pesan: "Perangkat belum terdaftar." };
-  if (p.status !== "aktif") return { error: "belum_aktif", pesan: "Perangkat belum disetujui admin." };
-  return { pegawaiId: p.pegawaiId, nama: p.nama };
-}
-
-/** Cari sesi Mulai yang belum ditutup (Selesai) untuk pegawai. */
-function absenTerbuka_(pegawaiId) {
-  var rows = bacaObjek_(SH.ABSEN);
-  var mineMulai = [];
-  var adaSelesaiSetelah = {};
-  var i;
-  for (i = 0; i < rows.length; i++) {
-    if (String(rows[i].idPegawai) !== String(pegawaiId)) continue;
-    if (rows[i].jenis === "Mulai") mineMulai.push(rows[i]);
-  }
-  // Sesi terbuka = Mulai terakhir tanpa Selesai sesudahnya.
-  // Karena satu sesi terbuka pada satu waktu, ambil Mulai terakhir lalu
-  // pastikan tak ada Selesai dengan waktu lebih baru.
-  var last = null;
-  for (i = 0; i < mineMulai.length; i++) {
-    if (!last || new Date(mineMulai[i].waktu) > new Date(last.waktu)) last = mineMulai[i];
-  }
-  if (!last) return null;
-  for (i = 0; i < rows.length; i++) {
-    if (String(rows[i].idPegawai) !== String(pegawaiId)) continue;
-    if (rows[i].jenis === "Selesai" && new Date(rows[i].waktu) >= new Date(last.waktu)) {
-      return null; // sudah ditutup
-    }
-  }
-  return last;
-}
-
-function aksiSpklSaya_(body) {
-  var pd = pegawaiDariDevice_(body.deviceId);
-  if (pd.error) return { ok: false, error: pd.error, pesan: pd.pesan };
-  var pegawaiId = pd.pegawaiId;
-
-  var now = new Date();
-  var hariIni = fmtTgl_(now);
-  var kemarin = fmtTgl_(new Date(now.getTime() - 24 * 3600 * 1000));
-
-  // SPKL aktif yang memuat pegawai ini utk hari ini / kemarin.
-  var spklRows = bacaObjek_(SH.SPKL);
-  var statusMap = {};
-  var uraianMap = {};
-  var k;
-  for (k = 0; k < spklRows.length; k++) {
-    statusMap[spklRows[k].noSpkl] = spklRows[k].status;
-    uraianMap[spklRows[k].noSpkl] = spklRows[k].uraian;
-  }
-
-  var detail = bacaObjek_(SH.SPKL_DETAIL);
-  var spkl = [];
-  for (var i = 0; i < detail.length; i++) {
-    var d = detail[i];
-    if (String(d.idPegawai) !== String(pegawaiId)) continue;
-    if (statusMap[d.noSpkl] !== "aktif") continue;
-    var tgl = fmtTgl_(new Date(d.tanggal));
-    if (tgl !== hariIni && tgl !== kemarin) continue;
-    spkl.push({
-      noSpkl: d.noSpkl,
-      tanggal: tgl,
-      rencanaMulai: d.rencanaMulai,
-      rencanaSelesai: d.rencanaSelesai,
-      hariLibur: boolStr_(d.hariLibur),
-      alasan: d.alasan,
-      uraian: uraianMap[d.noSpkl] || ""
-    });
-  }
-
-  var terbuka = absenTerbuka_(pegawaiId);
-  var absenTerbuka = null;
-  if (terbuka) {
-    absenTerbuka = {
-      noSpkl: terbuka.noSpkl,
-      tanggalLembur: fmtTgl_(new Date(terbuka.tanggalLembur)),
-      jamMulai: terbuka.jam
+function getTarifMap() {
+  const values = getSheetTarif().getDataRange().getValues();
+  values.shift();
+  const map = {};
+  values.forEach(function (r) {
+    const jenis = String(r[1] || "").trim(), gol = String(r[2] || "-").trim();
+    map[jenis + "|" + gol] = {
+      kode: r[0], tarifKerja: Number(r[3]) || 0, tarifLibur: Number(r[4]) || 0,
+      uangMakan: Number(r[5]) || 0, pph: Number(r[6]) || 0
     };
-  }
-
-  return { nama: pd.nama, spkl: spkl, absenTerbuka: absenTerbuka };
+  });
+  return map;
+}
+function tarifUntuk(peg, map) {
+  // Cocokkan golongan PNS ke I-IV (mis. "III/a" -> "III"); jenis lain pakai "-".
+  let gol = String(peg.golongan || "-").trim();
+  const romawi = gol.match(/^(IV|III|II|I)/i);
+  gol = romawi ? romawi[1].toUpperCase() : "-";
+  return map[peg.jenis + "|" + gol] || map[peg.jenis + "|-"] || { tarifKerja: 0, tarifLibur: 0, uangMakan: 0, pph: 0 };
 }
 
-function aksiAbsenLembur_(body) {
-  var pd = pegawaiDariDevice_(body.deviceId);
-  if (pd.error) return { ok: false, error: pd.error, pesan: pd.pesan };
-  var pegawaiId = pd.pegawaiId;
+function dataPerhitunganApi(data) {
+  if (!cekAdmin(data)) return jsonOutput({ status: "error", message: "Email atau password admin salah." });
+  const bulan = data.bulan;
+  if (!/^\d{4}-\d{2}$/.test(bulan || "")) return jsonOutput({ status: "error", message: "Format bulan harus YYYY-MM." });
+  const aturan = getAturan();
+  const tarifMap = getTarifMap();
+  const pegMap = {};
+  getPegawai().forEach(function (p) { pegMap[p.id] = p; });
+  const detMap = {};
+  getSpklDetailSemua().forEach(function (d) { detMap[d.noSpkl + "|" + d.idPegawai + "|" + d.tanggal] = d; });
 
-  if (!body.foto) return { ok: false, error: "butuh_foto", pesan: "Foto tagging wajib." };
-
-  var cfg = konfigSemua_();
-
-  // Cek geofence bila tidak diabaikan.
-  if (!boolStr_(cfg.abaikanLokasi)) {
-    var lat = Number(body.lat), lng = Number(body.lng);
-    var clat = Number(cfg.lat), clng = Number(cfg.lng), radius = angka_(cfg.radius, 200);
-    if (!isFinite(lat) || !isFinite(lng)) {
-      return { ok: false, error: "tanpa_lokasi", pesan: "Lokasi GPS tidak terbaca. Aktifkan GPS." };
-    }
-    if (isFinite(clat) && isFinite(clng) && (clat !== 0 || clng !== 0)) {
-      var jarak = jarakMeter_(lat, lng, clat, clng);
-      if (jarak > radius) {
-        return { ok: false, error: "luar_area", pesan: "Anda di luar area kampus (" + Math.round(jarak) + " m). Absen ditolak." };
-      }
-    }
-  }
-
-  var now = new Date();
-  var terbuka = absenTerbuka_(pegawaiId);
-  var s = sheet_(SH.ABSEN);
-
-  if (terbuka) {
-    // ---- Absen SELESAI ----
-    var hasil = (body.hasilKerja || "").toString().trim();
-    if (!hasil) return { ok: false, error: "butuh_hasil", pesan: "Isi hasil kerja lembur (wajib) sebelum absen Selesai." };
-    var url2 = simpanFoto_(body.foto, "selesai_" + pegawaiId + "_" + now.getTime() + ".jpg");
-    s.appendRow([
-      now, pegawaiId, pd.nama, terbuka.noSpkl, fmtTgl_(new Date(terbuka.tanggalLembur)),
-      "Selesai", fmtJam_(now), boolStr_(terbuka.hariLibur), hasil,
-      Number(body.lat) || "", Number(body.lng) || "", Number(body.akurasi) || "", url2, ""
-    ]);
-    return { jenis: "Selesai", pesan: "Absen Selesai tercatat. Terima kasih." };
-  }
-
-  // ---- Absen MULAI ----
-  var noSpkl = (body.noSpkl || "").toString().trim();
-  if (!noSpkl) return { ok: false, error: "butuh_spkl", pesan: "Pilih SPKL untuk lembur ini." };
-
-  // Validasi: pegawai memang tercantum di SPKL aktif utk hari ini/kemarin.
-  var sah = spklSahUntuk_(pegawaiId, noSpkl, now);
-  if (!sah.ok) return { ok: false, error: sah.error, pesan: sah.pesan };
-
-  var url1 = simpanFoto_(body.foto, "mulai_" + pegawaiId + "_" + now.getTime() + ".jpg");
-  s.appendRow([
-    now, pegawaiId, pd.nama, noSpkl, fmtTgl_(now),
-    "Mulai", fmtJam_(now), sah.hariLibur, "",
-    Number(body.lat) || "", Number(body.lng) || "", Number(body.akurasi) || "", url1, ""
-  ]);
-  return { jenis: "Mulai", pesan: "Absen Mulai tercatat. Jangan lupa absen Selesai + isi hasil kerja." };
-}
-
-function spklSahUntuk_(pegawaiId, noSpkl, now) {
-  var spklRows = bacaObjek_(SH.SPKL);
-  var status = null;
-  for (var i = 0; i < spklRows.length; i++) {
-    if (spklRows[i].noSpkl === noSpkl) { status = spklRows[i].status; break; }
-  }
-  if (status === null) return { ok: false, error: "spkl_tidak_ada", pesan: "SPKL tidak ditemukan." };
-  if (status !== "aktif") return { ok: false, error: "spkl_nonaktif", pesan: "SPKL tidak berstatus aktif." };
-
-  var hariIni = fmtTgl_(now);
-  var kemarin = fmtTgl_(new Date(now.getTime() - 24 * 3600 * 1000));
-  var detail = bacaObjek_(SH.SPKL_DETAIL);
-  for (var j = 0; j < detail.length; j++) {
-    var d = detail[j];
-    if (d.noSpkl !== noSpkl) continue;
-    if (String(d.idPegawai) !== String(pegawaiId)) continue;
-    var tgl = fmtTgl_(new Date(d.tanggal));
-    if (tgl === hariIni || tgl === kemarin) {
-      return { ok: true, hariLibur: boolStr_(d.hariLibur) };
-    }
-  }
-  return { ok: false, error: "tidak_terjadwal", pesan: "Anda tidak terjadwal lembur di SPKL ini untuk hari ini." };
-}
-
-function jarakMeter_(lat1, lon1, lat2, lon2) {
-  var R = 6371000;
-  var toRad = function (x) { return x * Math.PI / 180; };
-  var dLat = toRad(lat2 - lat1);
-  var dLon = toRad(lon2 - lon1);
-  var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
-    Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-/* ============================================================
- *  AKSI: REKAP
- * ============================================================ */
-
-function aksiRekapLembur_(body) {
-  var semua = false;
-  if (body.adminPassword) {
-    var cfg = konfigSemua_();
-    if (String(body.adminPassword) === String(cfg.password)) semua = true;
-    else return { ok: false, error: "password_salah", pesan: "Password admin salah." };
-  }
-
-  var filterPeg = null;
-  if (!semua) {
-    var pd = pegawaiDariDevice_(body.deviceId);
-    if (pd.error) return { ok: false, error: pd.error, pesan: pd.pesan };
-    filterPeg = pd.pegawaiId;
-  }
-
-  var rows = bacaObjek_(SH.ABSEN);
-  var out = [];
-  for (var i = 0; i < rows.length; i++) {
-    var r = rows[i];
-    if (!r.waktu) continue;
-    if (filterPeg !== null && String(r.idPegawai) !== String(filterPeg)) continue;
-    out.push({
-      rowIndex: r._row,
-      idPegawai: r.idPegawai,
-      nama: r.nama,
-      noSpkl: r.noSpkl,
-      tanggalLembur: fmtTgl_(new Date(r.tanggalLembur)),
-      jenis: r.jenis,
-      tanggal: fmtTgl_(new Date(r.waktu)),
-      jam: r.jam,
-      hasilKerja: r.hasilKerja,
-      hariLibur: boolStr_(r.hariLibur),
-      fotoUrl: r.fotoUrl,
-      verifikasi: r.verifikasi
-    });
-  }
-  return { data: out, admin: semua };
-}
-
-/* ============================================================
- *  AKSI: ADMIN — LOGIN & DATA
- * ============================================================ */
-
-function cekAdmin_(body) {
-  var cfg = konfigSemua_();
-  if (String(body.password) !== String(cfg.password)) {
-    return { ok: false, error: "password_salah", pesan: "Password salah." };
-  }
-  if (cfg.emailAdmin && String(body.email || "").toLowerCase() !== String(cfg.emailAdmin).toLowerCase()) {
-    return { ok: false, error: "email_salah", pesan: "Email admin tidak cocok." };
-  }
-  return { ok: true, cfg: cfg };
-}
-
-function aksiAdminLogin_(body) {
-  var c = cekAdmin_(body);
-  if (!c.ok) return c;
-  return { ok: true, pesan: "Login berhasil." };
-}
-
-function aksiAdminData_(body) {
-  var c = cekAdmin_(body);
-  if (!c.ok) return c;
-  var cfg = c.cfg;
-
-  var aturan = {
-    maxJamKerja: angka_(cfg.maxJamKerja, 3),
-    maxJamLibur: angka_(cfg.maxJamLibur, 8),
-    maxJamMinggu: angka_(cfg.maxJamMinggu, 14),
-    minMenitMakan: angka_(cfg.minMenitMakan, 120)
-  };
-  var pengaturan = {
-    lat: cfg.lat, lng: cfg.lng, radius: angka_(cfg.radius, 200),
-    abaikanLokasi: boolStr_(cfg.abaikanLokasi),
-    namaInstansi: cfg.namaInstansi,
-    namaDirektur: cfg.namaDirektur, nipDirektur: cfg.nipDirektur,
-    namaKasubag: cfg.namaKasubag, nipKasubag: cfg.nipKasubag,
-    namaPpk: cfg.namaPpk, nipPpk: cfg.nipPpk,
-    emailAdmin: cfg.emailAdmin
-  };
-
-  return {
-    perangkat: bacaObjek_(SH.PERANGKAT).map(function (p) {
-      return { deviceId: p.deviceId, pegawaiId: p.pegawaiId, nama: p.nama, status: p.status, waktuDaftar: p.waktuDaftar ? fmtTgl_(new Date(p.waktuDaftar)) : "" };
-    }),
-    pegawai: bacaObjek_(SH.PEGAWAI).map(function (p) {
-      return { id: p.id, nama: p.nama, nip: p.nip, jenis: p.jenis, golongan: p.golongan, jabatan: p.jabatan, unit: p.unit, aktif: boolStr_(p.aktif) };
-    }),
-    tarif: bacaObjek_(SH.TARIF).map(function (t) {
-      return { kode: t.kode, jenis: t.jenis, golongan: t.golongan, tarifKerja: angka_(t.tarifKerja, 0), tarifLibur: angka_(t.tarifLibur, 0), uangMakan: angka_(t.uangMakan, 0), pph: angka_(t.pph, 0), keterangan: t.keterangan };
-    }),
-    aturan: aturan,
-    pengaturan: pengaturan
-  };
-}
-
-function aksiSimpanPegawai_(body) {
-  var c = cekAdmin_(body);
-  if (!c.ok) return c;
-  if (!body.id) return { ok: false, error: "tanpa_id", pesan: "ID pegawai wajib." };
-
-  var s = sheet_(SH.PEGAWAI);
-  var rows = bacaObjek_(SH.PEGAWAI);
-  var baris = [
-    body.id, body.nama || "", body.nip || "", body.jenis || "",
-    body.golongan || "", body.jabatan || "", body.unit || "",
-    boolStr_(body.aktif)
-  ];
-  for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i].id) === String(body.id)) {
-      s.getRange(rows[i]._row, 1, 1, baris.length).setValues([baris]);
-      return { ok: true, pesan: "Data pegawai diperbarui." };
-    }
-  }
-  s.appendRow(baris);
-  return { ok: true, pesan: "Pegawai baru ditambahkan." };
-}
-
-function aksiSetStatusPerangkat_(body) {
-  var c = cekAdmin_(body);
-  if (!c.ok) return c;
-  var target = body.deviceId;
-  var statusBaru = body.statusBaru;
-  var p = perangkatByDevice_(target);
-  if (!p) return { ok: false, error: "tidak_ada", pesan: "Perangkat tidak ditemukan." };
-  sheet_(SH.PERANGKAT).getRange(p._row, 4).setValue(statusBaru);
-  return { ok: true, pesan: "Status perangkat diubah ke " + statusBaru + "." };
-}
-
-function aksiHapusPerangkat_(body) {
-  var c = cekAdmin_(body);
-  if (!c.ok) return c;
-  var p = perangkatByDevice_(body.deviceId);
-  if (!p) return { ok: false, error: "tidak_ada", pesan: "Perangkat tidak ditemukan." };
-  sheet_(SH.PERANGKAT).deleteRow(p._row);
-  return { ok: true, pesan: "Perangkat dihapus." };
-}
-
-/* ============================================================
- *  AKSI: ADMIN — SPKL
- * ============================================================ */
-
-function aksiAdminSpkl_(body) {
-  var c = cekAdmin_(body);
-  if (!c.ok) return c;
-  return {
-    spkl: bacaObjek_(SH.SPKL).map(function (r) {
-      return { noSpkl: r.noSpkl, tanggalSpkl: fmtTgl_(new Date(r.tanggalSpkl)), sifat: r.sifat, uraian: r.uraian, pemberiPerintah: r.pemberiPerintah, status: r.status };
-    }),
-    detail: bacaObjek_(SH.SPKL_DETAIL).map(function (d) {
-      return { noSpkl: d.noSpkl, idPegawai: d.idPegawai, tanggal: fmtTgl_(new Date(d.tanggal)), rencanaMulai: d.rencanaMulai, rencanaSelesai: d.rencanaSelesai, hariLibur: boolStr_(d.hariLibur), alasan: d.alasan };
-    })
-  };
-}
-
-function aksiSimpanSpkl_(body) {
-  var c = cekAdmin_(body);
-  if (!c.ok) return c;
-  var noSpkl = (body.noSpkl || "").toString().trim();
-  if (!noSpkl) return { ok: false, error: "tanpa_nomor", pesan: "Nomor SPKL wajib." };
-
-  // Upsert header SPKL.
-  var sSpkl = sheet_(SH.SPKL);
-  var spklRows = bacaObjek_(SH.SPKL);
-  var header = [noSpkl, body.tanggalSpkl || "", body.sifat || "Individu", body.uraian || "", body.pemberiPerintah || "", "aktif", new Date()];
-  var ketemu = false;
-  for (var i = 0; i < spklRows.length; i++) {
-    if (spklRows[i].noSpkl === noSpkl) {
-      // Pertahankan status lama bila sudah ada.
-      header[5] = spklRows[i].status || "aktif";
-      sSpkl.getRange(spklRows[i]._row, 1, 1, header.length).setValues([header]);
-      ketemu = true;
-      break;
-    }
-  }
-  if (!ketemu) sSpkl.appendRow(header);
-
-  // Timpa detail: hapus semua detail nomor ini lalu tulis ulang.
-  var sDet = sheet_(SH.SPKL_DETAIL);
-  var detRows = bacaObjek_(SH.SPKL_DETAIL);
-  for (var j = detRows.length - 1; j >= 0; j--) {
-    if (detRows[j].noSpkl === noSpkl) sDet.deleteRow(detRows[j]._row);
-  }
-  var detail = body.detail || [];
-  for (var k = 0; k < detail.length; k++) {
-    var d = detail[k];
-    sDet.appendRow([noSpkl, d.idPegawai || "", d.tanggal || "", d.rencanaMulai || "", d.rencanaSelesai || "", boolStr_(d.hariLibur), d.alasan || ""]);
-  }
-  return { ok: true, pesan: "SPKL " + noSpkl + " disimpan (" + detail.length + " baris)." };
-}
-
-function aksiSetStatusSpkl_(body) {
-  var c = cekAdmin_(body);
-  if (!c.ok) return c;
-  var sSpkl = sheet_(SH.SPKL);
-  var rows = bacaObjek_(SH.SPKL);
-  for (var i = 0; i < rows.length; i++) {
-    if (rows[i].noSpkl === body.noSpkl) {
-      sSpkl.getRange(rows[i]._row, 6).setValue(body.statusBaru);
-      return { ok: true, pesan: "Status SPKL diubah ke " + body.statusBaru + "." };
-    }
-  }
-  return { ok: false, error: "tidak_ada", pesan: "SPKL tidak ditemukan." };
-}
-
-/* ============================================================
- *  AKSI: ADMIN — TARIF
- * ============================================================ */
-
-function aksiSimpanTarif_(body) {
-  var c = cekAdmin_(body);
-  if (!c.ok) return c;
-  var baris = body.baris || [];
-  var s = sheet_(SH.TARIF);
-  var last = s.getLastRow();
-  if (last > 1) s.getRange(2, 1, last - 1, HEADER.Tarif.length).clearContent();
-  for (var i = 0; i < baris.length; i++) {
-    var b = baris[i];
-    s.appendRow([b.kode || "", b.jenis || "", b.golongan || "", angka_(b.tarifKerja, 0), angka_(b.tarifLibur, 0), angka_(b.uangMakan, 0), angka_(b.pph, 0), b.keterangan || ""]);
-  }
-  return { ok: true, pesan: "Tarif disimpan (" + baris.length + " baris)." };
-}
-
-/* ============================================================
- *  AKSI: ADMIN — VERIFIKASI
- * ============================================================ */
-
-function aksiSetVerifikasi_(body) {
-  var c = cekAdmin_(body);
-  if (!c.ok) return c;
-  var row = Number(body.rowIndex);
-  if (!row || row < 2) return { ok: false, error: "baris_salah", pesan: "rowIndex tidak valid." };
-  var kolomVerif = HEADER.Absen.length; // kolom terakhir
-  sheet_(SH.ABSEN).getRange(row, kolomVerif).setValue(body.ok ? "OK" : "");
-  return { ok: true, pesan: body.ok ? "Diverifikasi." : "Verifikasi dibatalkan." };
-}
-
-/* ============================================================
- *  PASANGKAN ABSEN -> SESI (Mulai + Selesai)
- * ============================================================ */
-
-/** Pasangkan baris absen jadi sesi per pegawai + noSpkl + tanggalLembur. */
-function pasangkanSesi_(absenRows) {
-  // Kelompokkan.
-  var grup = {};
-  for (var i = 0; i < absenRows.length; i++) {
-    var r = absenRows[i];
-    if (!r.waktu) continue;
-    var key = r.idPegawai + "||" + r.noSpkl + "||" + fmtTgl_(new Date(r.tanggalLembur));
-    if (!grup[key]) grup[key] = [];
-    grup[key].push(r);
-  }
-  var sesi = [];
-  for (var k in grup) {
-    if (!grup.hasOwnProperty(k)) continue;
-    var arr = grup[k];
-    arr.sort(function (a, b) { return new Date(a.waktu) - new Date(b.waktu); });
-    var buka = null;
-    for (var j = 0; j < arr.length; j++) {
-      var a = arr[j];
-      if (a.jenis === "Mulai") {
-        if (buka) {
-          // Mulai ganda tanpa Selesai -> sesi sebelumnya tidak lengkap.
-          sesi.push(bentukSesi_(buka, null));
-        }
-        buka = a;
-      } else if (a.jenis === "Selesai") {
-        sesi.push(bentukSesi_(buka, a));
-        buka = null;
-      }
-    }
-    if (buka) sesi.push(bentukSesi_(buka, null));
-  }
-  return sesi;
-}
-
-function bentukSesi_(mulai, selesai) {
-  var ref = mulai || selesai;
-  return {
-    idPegawai: ref.idPegawai,
-    nama: ref.nama,
-    noSpkl: ref.noSpkl,
-    tanggalLembur: fmtTgl_(new Date(ref.tanggalLembur)),
-    hariLibur: boolStr_(ref.hariLibur),
-    waktuMulai: mulai ? new Date(mulai.waktu) : null,
-    waktuSelesai: selesai ? new Date(selesai.waktu) : null,
-    jamMulai: mulai ? mulai.jam : "",
-    jamSelesai: selesai ? selesai.jam : "",
-    hasilKerja: selesai ? selesai.hasilKerja : (mulai ? mulai.hasilKerja : ""),
-    verifikasi: selesai ? selesai.verifikasi : "",
-    rowVerif: selesai ? selesai._row : (mulai ? mulai._row : 0),
-    lengkap: !!(mulai && selesai)
-  };
-}
-
-/** Nomor minggu ISO (utk pengelompokan batas 14 jam/minggu). */
-function kunciMinggu_(d) {
-  var date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-  var dayNum = (date.getUTCDay() + 6) % 7;
-  date.setUTCDate(date.getUTCDate() - dayNum + 3);
-  var firstThursday = date.getTime();
-  date.setUTCMonth(0, 1);
-  if (date.getUTCDay() !== 4) {
-    date.setUTCMonth(0, 1 + ((4 - date.getUTCDay()) + 7) % 7);
-  }
-  var week = 1 + Math.round((firstThursday - date.getTime()) / (7 * 24 * 3600 * 1000));
-  return new Date(firstThursday).getUTCFullYear() + "-W" + week;
-}
-
-/* ============================================================
- *  AKSI: PERHITUNGAN
- * ============================================================ */
-
-function aksiDataPerhitungan_(body) {
-  var c = cekAdmin_(body);
-  if (!c.ok) return c;
-  var cfg = c.cfg;
-  var bulan = (body.bulan || "").toString(); // YYYY-MM
-  if (!/^\d{4}-\d{2}$/.test(bulan)) return { ok: false, error: "bulan_salah", pesan: "Format bulan harus YYYY-MM." };
-
-  var aturan = {
-    maxJamKerja: angka_(cfg.maxJamKerja, 3),
-    maxJamLibur: angka_(cfg.maxJamLibur, 8),
-    maxJamMinggu: angka_(cfg.maxJamMinggu, 14),
-    minMenitMakan: angka_(cfg.minMenitMakan, 120)
-  };
-
-  // Peta tarif per jenis+golongan & per jenis.
-  var tarifRows = bacaObjek_(SH.TARIF);
-  var tarifMap = {};
-  for (var t = 0; t < tarifRows.length; t++) {
-    var tr = tarifRows[t];
-    tarifMap[tr.jenis + "||" + (tr.golongan || "-")] = tr;
-    if (!tarifMap[tr.jenis + "||*"]) tarifMap[tr.jenis + "||*"] = tr;
-  }
-  function tarifUntuk_(peg) {
-    if (!peg) return { tarifKerja: 0, tarifLibur: 0, uangMakan: 0, pph: 0 };
-    return tarifMap[peg.jenis + "||" + (peg.golongan || "-")] || tarifMap[peg.jenis + "||*"] || { tarifKerja: 0, tarifLibur: 0, uangMakan: 0, pph: 0 };
-  }
-
-  // Peta pegawai.
-  var pegRows = bacaObjek_(SH.PEGAWAI);
-  var pegMap = {};
-  for (var p = 0; p < pegRows.length; p++) pegMap[String(pegRows[p].id)] = pegRows[p];
-
-  // Sesi pada bulan tsb (berdasarkan tanggalLembur).
-  var absen = bacaObjek_(SH.ABSEN);
-  var sesiSemua = pasangkanSesi_(absen);
-  var sesi = [];
-  for (var i = 0; i < sesiSemua.length; i++) {
-    if (String(sesiSemua[i].tanggalLembur).substring(0, 7) === bulan) sesi.push(sesiSemua[i]);
-  }
-  // Urutkan berdasarkan pegawai lalu waktu.
-  sesi.sort(function (a, b) {
-    if (String(a.idPegawai) !== String(b.idPegawai)) return String(a.idPegawai) < String(b.idPegawai) ? -1 : 1;
-    var wa = a.waktuMulai || a.waktuSelesai || 0;
-    var wb = b.waktuMulai || b.waktuSelesai || 0;
-    return new Date(wa) - new Date(wb);
+  // Kelompokkan absen bulan tsb (kunci: pegawai+SPKL+tanggal lembur).
+  const sesiMap = {};
+  getAbsenSemua().forEach(function (a) {
+    if (a.tanggalLembur.substring(0, 7) !== bulan) return;
+    const k = a.idPegawai + "|" + a.noSpkl + "|" + a.tanggalLembur;
+    if (!sesiMap[k]) sesiMap[k] = { idPegawai: a.idPegawai, nama: a.nama, noSpkl: a.noSpkl, tanggalLembur: a.tanggalLembur, mulai: null, selesai: null, verifikasi: "" };
+    if (a.jenis === "Mulai") sesiMap[k].mulai = { tanggal: a.tanggal, jam: a.jam };
+    else if (a.jenis === "Selesai") { sesiMap[k].selesai = { tanggal: a.tanggal, jam: a.jam }; sesiMap[k].hasilKerja = a.hasilKerja; }
+    if (a.verifikasi === "OK") sesiMap[k].verifikasi = "OK";
   });
 
-  // Akumulator per hari / per minggu untuk konteks.
-  var jamHari = {};   // key idPegawai||tgl -> jam terpakai
-  var makanHari = {}; // key idPegawai||tgl -> bool
-  var jamMinggu = {}; // key idPegawai||W -> jam
-
-  var rincian = [];
-  var nomMap = {};
-  var nomor = 0;
-
-  for (var s = 0; s < sesi.length; s++) {
-    var se = sesi[s];
-    var peg = pegMap[String(se.idPegawai)];
-    var tarif = tarifUntuk_(peg);
-    var tgl = se.tanggalLembur;
-    var kh = se.idPegawai + "||" + tgl;
-    var refDate = se.waktuMulai || se.waktuSelesai || new Date(tgl);
-    var km = se.idPegawai + "||" + kunciMinggu_(new Date(refDate));
-
-    var hasil;
-    if (!se.lengkap) {
-      // Sesi tidak lengkap -> tidak dihitung, hanya ditandai.
-      hasil = {
-        durasiMenit: 0, jamPenuh: 0, jamDibayar: 0, tarifJam: 0,
-        uangLembur: 0, uangMakan: 0, pph: 0, pphPersen: angka_(tarif.pph, 0),
-        bruto: 0, netto: 0, hariLibur: se.hariLibur, dapatMakan: false,
-        lewatMinggu: false, catatan: [se.waktuMulai ? "Sesi belum ditutup (tanpa Selesai)" : "Sesi tanpa Mulai"]
-      };
-    } else {
-      var konteks = {
-        jamTerpakaiHariIni: jamHari[kh] || 0,
-        makanTerpakaiHariIni: !!makanHari[kh],
-        jamMingguSebelum: jamMinggu[km] || 0
-      };
-      hasil = hitungSesi(
-        { mulai: se.waktuMulai, selesai: se.waktuSelesai, hariLibur: se.hariLibur },
-        tarif, aturan, konteks
-      );
-      jamHari[kh] = (jamHari[kh] || 0) + hasil.jamDibayar;
-      if (hasil.dapatMakan) makanHari[kh] = true;
-      jamMinggu[km] = (jamMinggu[km] || 0) + hasil.jamDibayar;
-    }
-
+  const rincian = [];
+  const perMinggu = {}; // idPegawai|minggu -> total jam dibayar
+  Object.keys(sesiMap).sort().forEach(function (k) {
+    const s = sesiMap[k];
+    const peg = pegMap[s.idPegawai] || { jenis: "?", golongan: "-" };
+    const det = detMap[s.noSpkl + "|" + s.idPegawai + "|" + s.tanggalLembur];
+    const hariLibur = det ? det.hariLibur : false;
+    if (!s.mulai) return; // Selesai yatim: abaikan (tidak mungkin lewat alur normal)
+    const hasil = hitungSesi(
+      { tanggalLembur: s.tanggalLembur, mulai: s.mulai, selesai: s.selesai, hariLibur: hariLibur },
+      tarifUntuk(peg, tarifMap), aturan
+    );
+    if (!det) hasil.catatan.push("Tidak ada baris SPKL detail utk tanggal ini — periksa.");
+    const mg = isoMinggu(s.tanggalLembur);
+    const kMg = s.idPegawai + "|" + mg;
+    perMinggu[kMg] = (perMinggu[kMg] || 0) + hasil.jamDibayar;
     rincian.push({
-      no: rincian.length + 1,
-      idPegawai: se.idPegawai,
-      nama: se.nama,
-      jenis: peg ? peg.jenis : "",
-      golongan: peg ? peg.golongan : "",
-      nip: peg ? peg.nip : "",
-      jabatan: peg ? peg.jabatan : "",
-      noSpkl: se.noSpkl,
-      tanggal: tgl,
-      hariLibur: se.hariLibur,
-      jamMulai: se.jamMulai,
-      jamSelesai: se.jamSelesai,
-      durasiMenit: hasil.durasiMenit,
-      jamDibayar: hasil.jamDibayar,
-      uangLembur: hasil.uangLembur,
-      uangMakan: hasil.uangMakan,
-      pph: hasil.pph,
-      bruto: hasil.bruto,
-      netto: hasil.netto,
-      catatan: hasil.catatan.join("; "),
-      lewatMinggu: hasil.lewatMinggu,
-      lengkap: se.lengkap,
-      verifikasi: se.verifikasi
+      idPegawai: s.idPegawai, nama: s.nama, jenisPegawai: peg.jenis, golongan: peg.golongan,
+      noSpkl: s.noSpkl, tanggalLembur: s.tanggalLembur, hariLibur: hariLibur,
+      jamMulai: s.mulai ? s.mulai.jam : "", jamSelesai: s.selesai ? s.selesai.jam : "",
+      hasilKerja: s.hasilKerja || "", verifikasi: s.verifikasi, minggu: mg,
+      durasiMenit: hasil.durasiMenit, jamDibayar: hasil.jamDibayar,
+      uangLembur: hasil.uangLembur, uangMakan: hasil.uangMakan,
+      pphPersen: hasil.pphPersen, pph: hasil.pph, netto: hasil.netto,
+      catatan: hasil.catatan.join(" ")
     });
-
-    // Akumulasi nominatif per pegawai.
-    var idp = String(se.idPegawai);
-    if (!nomMap[idp]) {
-      nomor++;
-      nomMap[idp] = {
-        no: nomor, idPegawai: se.idPegawai, nama: se.nama,
-        nip: peg ? peg.nip : "", golongan: peg ? peg.golongan : "",
-        jenis: peg ? peg.jenis : "", jabatan: peg ? peg.jabatan : "",
-        jmlSesi: 0, totalJam: 0, uangLembur: 0, uangMakan: 0, bruto: 0, pph: 0, netto: 0, belumVerif: 0
-      };
+  });
+  // Flag batas mingguan.
+  rincian.forEach(function (r) {
+    if (perMinggu[r.idPegawai + "|" + r.minggu] > aturan.maxJamMinggu) {
+      r.catatan = (r.catatan ? r.catatan + " " : "") + "PERHATIAN: total minggu " + r.minggu + " = " +
+        perMinggu[r.idPegawai + "|" + r.minggu] + " jam (> " + aturan.maxJamMinggu + " jam/minggu).";
     }
-    var nm = nomMap[idp];
-    nm.jmlSesi += 1;
-    nm.totalJam += hasil.jamDibayar;
-    nm.uangLembur += hasil.uangLembur;
-    nm.uangMakan += hasil.uangMakan;
-    nm.bruto += hasil.bruto;
-    nm.pph += hasil.pph;
-    nm.netto += hasil.netto;
-    if (se.lengkap && se.verifikasi !== "OK") nm.belumVerif += 1;
+  });
+  // Nominatif per pegawai.
+  const nomMap = {};
+  rincian.forEach(function (r) {
+    if (!nomMap[r.idPegawai]) {
+      const peg = pegMap[r.idPegawai] || {};
+      nomMap[r.idPegawai] = { idPegawai: r.idPegawai, nama: r.nama, nip: peg.nip || "", jenisPegawai: r.jenisPegawai,
+        golongan: r.golongan, jabatan: peg.jabatan || "", sesi: 0, totalJam: 0, uangLembur: 0, uangMakan: 0, pph: 0, netto: 0 };
+    }
+    const n = nomMap[r.idPegawai];
+    n.sesi++; n.totalJam += r.jamDibayar; n.uangLembur += r.uangLembur;
+    n.uangMakan += r.uangMakan; n.pph += r.pph; n.netto += r.netto;
+  });
+  const set = getPengaturan();
+  return jsonOutput({
+    status: "success", bulan: bulan, aturan: aturan, rincian: rincian,
+    nominatif: Object.keys(nomMap).map(function (k) { return nomMap[k]; }),
+    namaInstansi: set.namaInstansi, namaPpk: set.namaPpk, nipPpk: set.nipPpk,
+    namaKasubag: set.namaKasubag, nipKasubag: set.nipKasubag,
+    namaDirektur: set.namaDirektur, nipDirektur: set.nipDirektur
+  });
+}
+
+/* ---------- Data utk generator dokumen (per SPKL) ---------- */
+function dataDokumen(data) {
+  if (!cekAdmin(data)) return jsonOutput({ status: "error", message: "Email atau password admin salah." });
+  const noSpkl = String(data.noSpkl || "").trim();
+  const spkl = getSpklSemua().filter(function (s) { return s.noSpkl === noSpkl; })[0];
+  if (!spkl) return jsonOutput({ status: "error", message: "SPKL tidak ditemukan." });
+  const detail = getSpklDetailSemua().filter(function (d) { return d.noSpkl === noSpkl; });
+  const absen = getAbsenSemua().filter(function (a) { return a.noSpkl === noSpkl; });
+  const pegMap = {};
+  getPegawai().forEach(function (p) { pegMap[p.id] = { nip: p.nip, jenis: p.jenis, golongan: p.golongan, jabatan: p.jabatan, unit: p.unit }; });
+  // Sertakan URL foto utk lampiran laporan (foto tagging).
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_ABSEN);
+  const foto = {};
+  if (sheet) {
+    const va = sheet.getDataRange().getValues(); va.shift();
+    va.forEach(function (r) {
+      if (String(r[4]) !== noSpkl) return;
+      const k = String(r[2]) + "|" + (r[5] instanceof Date ? fmt(r[5], "yyyy-MM-dd") : String(r[5]).substring(0, 10)) + "|" + String(r[6]);
+      foto[k] = String(r[9] || "");
+    });
   }
+  const set = getPengaturan();
+  return jsonOutput({
+    status: "success", spkl: spkl, detail: detail, absen: absen, foto: foto, pegawai: pegMap,
+    namaInstansi: set.namaInstansi, namaDirektur: set.namaDirektur, nipDirektur: set.nipDirektur,
+    namaKasubag: set.namaKasubag, nipKasubag: set.nipKasubag
+  });
+}
 
-  var nominatif = [];
-  for (var key in nomMap) if (nomMap.hasOwnProperty(key)) nominatif.push(nomMap[key]);
-  nominatif.sort(function (a, b) { return a.no - b.no; });
+/* ---------- Tarif & Pengaturan ---------- */
+function simpanTarif(data) {
+  if (!cekAdmin(data)) return jsonOutput({ status: "error", message: "Email atau password admin salah." });
+  if (!data.baris || !data.baris.length) return jsonOutput({ status: "error", message: "Tidak ada baris tarif." });
+  const sheet = getSheetTarif();
+  const values = sheet.getDataRange().getValues();
+  for (var i = values.length - 1; i >= 1; i--) sheet.deleteRow(i + 1);
+  data.baris.forEach(function (b) {
+    sheet.appendRow([String(b.kode || "").trim(), String(b.jenis || ""), String(b.golongan || "-"),
+      Number(b.tarifKerja) || 0, Number(b.tarifLibur) || 0, Number(b.uangMakan) || 0, Number(b.pph) || 0, b.keterangan || ""]);
+  });
+  return jsonOutput({ status: "success", message: "Tarif tersimpan (" + data.baris.length + " baris)." });
+}
 
+function getAturan() {
+  const p = props();
   return {
-    bulan: bulan,
-    rincian: rincian,
-    nominatif: nominatif,
-    aturan: aturan,
-    namaInstansi: cfg.namaInstansi,
-    namaPpk: cfg.namaPpk, nipPpk: cfg.nipPpk,
-    namaKasubag: cfg.namaKasubag, nipKasubag: cfg.nipKasubag,
-    namaDirektur: cfg.namaDirektur, nipDirektur: cfg.nipDirektur
+    maxJamKerja: parseInt(p.getProperty("MAX_JAM_KERJA") || String(DEFAULT_MAX_JAM_KERJA), 10),
+    maxJamLibur: parseInt(p.getProperty("MAX_JAM_LIBUR") || String(DEFAULT_MAX_JAM_LIBUR), 10),
+    maxJamMinggu: parseInt(p.getProperty("MAX_JAM_MINGGU") || String(DEFAULT_MAX_JAM_MINGGU), 10),
+    minMenitMakan: parseInt(p.getProperty("MIN_MENIT_MAKAN") || String(DEFAULT_MIN_MENIT_MAKAN), 10)
   };
 }
 
-/* ============================================================
- *  AKSI: DATA DOKUMEN (per SPKL)
- * ============================================================ */
+function simpanPengaturan(data) {
+  if (!cekAdmin(data)) return jsonOutput({ status: "error", message: "Email atau password admin salah." });
+  const p = props();
+  if (data.lat !== undefined && data.lat !== "") p.setProperty("KAMPUS_LAT", String(data.lat));
+  if (data.lng !== undefined && data.lng !== "") p.setProperty("KAMPUS_LNG", String(data.lng));
+  if (data.radius !== undefined && data.radius !== "") p.setProperty("KAMPUS_RADIUS", String(data.radius));
+  if (data.abaikanLokasi !== undefined) p.setProperty("ABAIKAN_LOKASI", data.abaikanLokasi ? "true" : "false");
+  ["NAMA_INSTANSI", "NAMA_DIREKTUR", "NIP_DIREKTUR", "NAMA_KASUBAG", "NIP_KASUBAG", "NAMA_PPK", "NIP_PPK"].forEach(function (k) {
+    const kunci = k.toLowerCase().replace(/_([a-z])/g, function (_, c) { return c.toUpperCase(); });
+    if (data[kunci] !== undefined) p.setProperty(k, String(data[kunci]));
+  });
+  ["MAX_JAM_KERJA", "MAX_JAM_LIBUR", "MAX_JAM_MINGGU", "MIN_MENIT_MAKAN"].forEach(function (k) {
+    const kunci = k.toLowerCase().replace(/_([a-z])/g, function (_, c) { return c.toUpperCase(); });
+    if (data[kunci] !== undefined && data[kunci] !== "") p.setProperty(k, String(parseInt(data[kunci], 10) || 0));
+  });
+  if (data.passwordBaru) {
+    if (String(data.passwordBaru).length < 6) return jsonOutput({ status: "error", message: "Password baru minimal 6 karakter." });
+    p.setProperty("ADMIN_PASSWORD", String(data.passwordBaru));
+  }
+  if (data.emailAdminBaru) {
+    if (String(data.emailAdminBaru).indexOf("@") === -1) return jsonOutput({ status: "error", message: "Email admin tidak valid." });
+    p.setProperty("ADMIN_EMAIL", String(data.emailAdminBaru).trim());
+  }
+  return jsonOutput({ status: "success", message: "Pengaturan disimpan." });
+}
 
-function aksiDataDokumen_(body) {
-  var c = cekAdmin_(body);
-  if (!c.ok) return c;
-  var cfg = c.cfg;
-  var noSpkl = (body.noSpkl || "").toString();
-  if (!noSpkl) return { ok: false, error: "tanpa_nomor", pesan: "Pilih SPKL." };
-
-  var spklRows = bacaObjek_(SH.SPKL);
-  var spkl = null;
-  for (var i = 0; i < spklRows.length; i++) {
-    if (spklRows[i].noSpkl === noSpkl) {
-      spkl = { noSpkl: spklRows[i].noSpkl, tanggalSpkl: fmtTgl_(new Date(spklRows[i].tanggalSpkl)), sifat: spklRows[i].sifat, uraian: spklRows[i].uraian, pemberiPerintah: spklRows[i].pemberiPerintah, status: spklRows[i].status };
-      break;
+function adminLogin(data) {
+  if (!cekAdmin(data)) return jsonOutput({ status: "error", message: "Email atau password admin salah." });
+  return jsonOutput({ status: "success", message: "Login berhasil." });
+}
+function adminData(data) {
+  if (!cekAdmin(data)) return jsonOutput({ status: "error", message: "Email atau password admin salah." });
+  const values = getSheetTarif().getDataRange().getValues(); values.shift();
+  const tarif = values.map(function (r) {
+    return { kode: r[0], jenis: r[1], golongan: r[2], tarifKerja: r[3], tarifLibur: r[4], uangMakan: r[5], pph: r[6], keterangan: r[7] || "" };
+  });
+  const set = getPengaturan();
+  return jsonOutput({
+    status: "success",
+    perangkat: getDataPerangkat().map(function (d) {
+      return { deviceId: d.deviceId, pegawaiId: d.pegawaiId, nama: d.nama, status: d.status,
+        didaftarkan: d.didaftarkan instanceof Date ? fmt(d.didaftarkan, "yyyy-MM-dd HH:mm") : d.didaftarkan };
+    }),
+    pegawai: getPegawai().map(function (x) {
+      return { id: x.id, nama: x.nama, nip: x.nip, jenis: x.jenis, golongan: x.golongan, jabatan: x.jabatan, unit: x.unit, aktif: x.aktif };
+    }),
+    tarif: tarif,
+    aturan: getAturan(),
+    pengaturan: {
+      lat: isNaN(set.lat) ? "" : set.lat, lng: isNaN(set.lng) ? "" : set.lng, radius: set.radius || "",
+      abaikanLokasi: set.abaikanLokasi, namaInstansi: set.namaInstansi, adminEmail: getAdminEmail(),
+      namaDirektur: set.namaDirektur, nipDirektur: set.nipDirektur,
+      namaKasubag: set.namaKasubag, nipKasubag: set.nipKasubag,
+      namaPpk: set.namaPpk, nipPpk: set.nipPpk
     }
-  }
-  if (!spkl) return { ok: false, error: "tidak_ada", pesan: "SPKL tidak ditemukan." };
+  });
+}
 
-  var detail = [];
-  var detRows = bacaObjek_(SH.SPKL_DETAIL);
-  for (var j = 0; j < detRows.length; j++) {
-    if (detRows[j].noSpkl !== noSpkl) continue;
-    detail.push({ noSpkl: noSpkl, idPegawai: detRows[j].idPegawai, tanggal: fmtTgl_(new Date(detRows[j].tanggal)), rencanaMulai: detRows[j].rencanaMulai, rencanaSelesai: detRows[j].rencanaSelesai, hariLibur: boolStr_(detRows[j].hariLibur), alasan: detRows[j].alasan });
-  }
+function getAdminPassword() {
+  let pw = props().getProperty("ADMIN_PASSWORD");
+  if (!pw) { pw = "admin123"; props().setProperty("ADMIN_PASSWORD", pw); }
+  return pw;
+}
+function getAdminEmail() {
+  let em = props().getProperty("ADMIN_EMAIL");
+  if (!em) { em = "dausdaba@polikpsorong.ac.id"; props().setProperty("ADMIN_EMAIL", em); }
+  return em;
+}
+function cekAdmin(data) {
+  const emailOk = data.email !== undefined && String(data.email).trim().toLowerCase() === getAdminEmail().toLowerCase();
+  const passOk = data.password !== undefined && String(data.password) === getAdminPassword();
+  return emailOk && passOk;
+}
 
-  var absen = [];
-  var foto = {};
-  var absenRows = bacaObjek_(SH.ABSEN);
-  for (var a = 0; a < absenRows.length; a++) {
-    var r = absenRows[a];
-    if (r.noSpkl !== noSpkl) continue;
-    var tgl = fmtTgl_(new Date(r.tanggalLembur));
-    absen.push({ idPegawai: r.idPegawai, nama: r.nama, tanggalLembur: tgl, jenis: r.jenis, jam: r.jam, hasilKerja: r.hasilKerja, fotoUrl: r.fotoUrl, verifikasi: r.verifikasi });
-    if (r.fotoUrl) foto[r.idPegawai + "|" + tgl + "|" + r.jenis] = r.fotoUrl;
-  }
-
-  // Peta pegawai relevan.
-  var pegawai = {};
-  var pegRows = bacaObjek_(SH.PEGAWAI);
-  for (var p = 0; p < pegRows.length; p++) {
-    pegawai[String(pegRows[p].id)] = { nama: pegRows[p].nama, nip: pegRows[p].nip, jenis: pegRows[p].jenis, golongan: pegRows[p].golongan, jabatan: pegRows[p].jabatan, unit: pegRows[p].unit };
-  }
-
+/* ====================== DATA HELPER ==================== */
+function props() { return PropertiesService.getScriptProperties(); }
+function getPengaturan() {
+  const p = props();
   return {
-    spkl: spkl, detail: detail, absen: absen, foto: foto, pegawai: pegawai,
-    namaInstansi: cfg.namaInstansi,
-    namaDirektur: cfg.namaDirektur, nipDirektur: cfg.nipDirektur,
-    namaKasubag: cfg.namaKasubag, nipKasubag: cfg.nipKasubag,
-    namaPpk: cfg.namaPpk, nipPpk: cfg.nipPpk
+    lat: parseFloat(p.getProperty("KAMPUS_LAT") || ""),
+    lng: parseFloat(p.getProperty("KAMPUS_LNG") || ""),
+    radius: parseInt(p.getProperty("KAMPUS_RADIUS") || "0", 10),
+    abaikanLokasi: (p.getProperty("ABAIKAN_LOKASI") || "true") === "true",
+    namaInstansi: p.getProperty("NAMA_INSTANSI") || "Politeknik Kelautan dan Perikanan Sorong",
+    namaDirektur: p.getProperty("NAMA_DIREKTUR") || "", nipDirektur: p.getProperty("NIP_DIREKTUR") || "",
+    namaKasubag: p.getProperty("NAMA_KASUBAG") || "", nipKasubag: p.getProperty("NIP_KASUBAG") || "",
+    namaPpk: p.getProperty("NAMA_PPK") || "", nipPpk: p.getProperty("NIP_PPK") || ""
   };
 }
 
-/* ============================================================
- *  AKSI: SIMPAN PENGATURAN
- * ============================================================ */
-
-function aksiSimpanPengaturan_(body) {
-  var c = cekAdmin_(body);
-  if (!c.ok) return c;
-
-  var kunciLangsung = [
-    "lat", "lng", "radius", "namaInstansi",
-    "namaDirektur", "nipDirektur", "namaKasubag", "nipKasubag",
-    "namaPpk", "nipPpk", "maxJamKerja", "maxJamLibur", "maxJamMinggu", "minMenitMakan"
-  ];
-  for (var i = 0; i < kunciLangsung.length; i++) {
-    var k = kunciLangsung[i];
-    if (body[k] !== undefined) konfigSet_(k, body[k]);
-  }
-  if (body.abaikanLokasi !== undefined) konfigSet_("abaikanLokasi", boolStr_(body.abaikanLokasi) ? "true" : "false");
-  if (body.passwordBaru) konfigSet_("password", String(body.passwordBaru));
-  if (body.emailAdminBaru !== undefined) konfigSet_("emailAdmin", String(body.emailAdminBaru));
-
-  return { ok: true, pesan: "Pengaturan disimpan." };
+function perbaikiHeader() {
+  [[SHEET_PEGAWAI, HEADER_PEGAWAI], [SHEET_PERANGKAT, HEADER_PERANGKAT], [SHEET_SPKL, HEADER_SPKL],
+   [SHEET_SPKL_DETAIL, HEADER_SPKL_DETAIL], [SHEET_ABSEN, HEADER_ABSEN], [SHEET_TARIF, HEADER_TARIF]]
+    .forEach(function (pair) {
+      const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(pair[0]);
+      if (!sheet) return;
+      sheet.getRange(1, 1, 1, pair[1].length).setValues([pair[1]]).setFontWeight("bold");
+    });
 }
+function seedDataAwal() {
+  const sh = getSheetTarif();
+  if (sh.getDataRange().getNumRows() < 2) {
+    sh.getRange(2, 1, SEED_TARIF.length, HEADER_TARIF.length).setValues(SEED_TARIF);
+  }
+}
+
+function getSheetPegawai() { return getOrCreateSheet(SHEET_PEGAWAI, HEADER_PEGAWAI); }
+function getSheetPerangkat() { return getOrCreateSheet(SHEET_PERANGKAT, HEADER_PERANGKAT); }
+function getSheetSpkl() { return getOrCreateSheet(SHEET_SPKL, HEADER_SPKL); }
+function getSheetSpklDetail() { return getOrCreateSheet(SHEET_SPKL_DETAIL, HEADER_SPKL_DETAIL); }
+function getSheetAbsen() { return getOrCreateSheet(SHEET_ABSEN, HEADER_ABSEN); }
+function getSheetTarif() { return getOrCreateSheet(SHEET_TARIF, HEADER_TARIF); }
+function getOrCreateSheet(nama, header) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(nama);
+  if (!sheet) {
+    sheet = ss.insertSheet(nama);
+    sheet.appendRow(header);
+    sheet.getRange(1, 1, 1, header.length).setFontWeight("bold");
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function getFolder() {
+  const folders = DriveApp.getFoldersByName(FOLDER_NAME);
+  return folders.hasNext() ? folders.next() : DriveApp.createFolder(FOLDER_NAME);
+}
+function simpanFoto(base64, nama, jenis, waktu) {
+  const folder = getFolder();
+  const parts = base64.split(",");
+  const meta = parts[0].match(/:(.*?);/);
+  const contentType = meta ? meta[1] : "image/jpeg";
+  const bytes = Utilities.base64Decode(parts[1]);
+  const namaFile = [String(nama || "tanpa-nama").replace(/[^\w]+/g, "_"), jenis || "foto", fmt(waktu, "yyyyMMdd_HHmmss")].join("_") + ".jpg";
+  const blob = Utilities.newBlob(bytes, contentType, namaFile);
+  const file = folder.createFile(blob);
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  return file.getUrl();
+}
+function haversine(lat1, lon1, lat2, lon2) {
+  const R = 6371000, toRad = function (x) { return x * Math.PI / 180; };
+  const dLat = toRad(lat2 - lat1), dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+function fmt(d, f) { return Utilities.formatDate(d, TZ, f); }
+function jsonOutput(obj) { return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON); }
