@@ -16,6 +16,28 @@ Script & Google Sheets.
 
 ---
 
+## 📚 Dokumentasi (`docs/`)
+
+Dokumentasi teknis lengkap (untuk developer & pengelola) ada di folder
+[`docs/`](docs/):
+
+| Berkas | Isi |
+|---|---|
+| [`docs/AUDIT.md`](docs/AUDIT.md) | **Mulai dari sini** — audit menyeluruh: arsitektur, kelebihan/kekurangan, prioritas, risiko |
+| [`docs/01-arsitektur.md`](docs/01-arsitektur.md) | Komponen, batas sistem, relasi modul, alur (Mermaid) |
+| [`docs/02-bisnis-proses.md`](docs/02-bisnis-proses.md) | Proses bisnis end-to-end (flowchart) |
+| [`docs/03-struktur-data.md`](docs/03-struktur-data.md) | Sheet: kolom, tipe, contoh, relasi (ER) |
+| [`docs/04-api.md`](docs/04-api.md) | Referensi 19 action `doPost`: parameter, respons, error, contoh |
+| [`docs/05-deployment.md`](docs/05-deployment.md) | Pasang Apps Script, deploy Web App, Secret, Pages |
+| [`docs/06-konfigurasi.md`](docs/06-konfigurasi.md) | Script Properties, `config.js`, parameter admin |
+| [`docs/07-keamanan.md`](docs/07-keamanan.md) | Model identitas, peran, titik kepercayaan, keterbatasan |
+| [`docs/08-backup-recovery.md`](docs/08-backup-recovery.md) | Kondisi backup saat ini + gap + SOP darurat |
+| [`docs/09-troubleshooting.md`](docs/09-troubleshooting.md) | Gejala → penyebab → solusi |
+| [`docs/10-coding-standard.md`](docs/10-coding-standard.md) | Standar koding dari kode yang ada |
+| [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | STRIDE + OWASP Top 10 + CWE + data-flow trust boundary |
+
+---
+
 ## Fitur
 
 | Halaman | Untuk | Isi |
