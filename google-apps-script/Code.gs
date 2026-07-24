@@ -76,6 +76,7 @@ const DEFAULT_MAX_JAM_KERJA = 3;    // maks jam lembur/hari (hari kerja) — SOP
 const DEFAULT_MAX_JAM_LIBUR = 8;    // maks jam lembur/hari (hari libur) — atur di pengaturan
 const DEFAULT_MAX_JAM_MINGGU = 14;  // maks jam lembur/minggu — SOP (flag saja)
 const DEFAULT_MIN_MENIT_MAKAN = 120; // uang makan lembur: minimal 2 jam berturut-turut
+const DEFAULT_MIN_JAM_BAYAR = 2;     // lembur < minimal ini tidak dibayar (keterbatasan anggaran)
 
 /* ====================== SETUP ============================== */
 function setup() {
@@ -92,6 +93,7 @@ function setup() {
   if (!p.getProperty("MAX_JAM_LIBUR")) p.setProperty("MAX_JAM_LIBUR", String(DEFAULT_MAX_JAM_LIBUR));
   if (!p.getProperty("MAX_JAM_MINGGU")) p.setProperty("MAX_JAM_MINGGU", String(DEFAULT_MAX_JAM_MINGGU));
   if (!p.getProperty("MIN_MENIT_MAKAN")) p.setProperty("MIN_MENIT_MAKAN", String(DEFAULT_MIN_MENIT_MAKAN));
+  if (!p.getProperty("MIN_JAM_BAYAR")) p.setProperty("MIN_JAM_BAYAR", String(DEFAULT_MIN_JAM_BAYAR));
   if (!p.getProperty("NAMA_INSTANSI")) p.setProperty("NAMA_INSTANSI", "Politeknik Kelautan dan Perikanan Sorong");
   if (!p.getProperty("NAMA_DIREKTUR")) p.setProperty("NAMA_DIREKTUR", "");
   if (!p.getProperty("NIP_DIREKTUR")) p.setProperty("NIP_DIREKTUR", "");
@@ -478,12 +480,18 @@ function hitungSesi(sesi, tarif, aturan) {
   if (durasi > 16 * 60) { out.catatan.push("Durasi > 16 jam — periksa data, tidak dihitung."); return out; }
   out.durasiMenit = durasi;
   out.jamPenuh = Math.floor(durasi / 60); // jam penuh, pembulatan ke bawah
+  const minJam = (aturan.minJamBayar != null) ? aturan.minJamBayar : 2;
+  if (out.jamPenuh < minJam) {
+    // Lembur di bawah minimal (mis. < 2 jam) tidak dibayar (keterbatasan anggaran).
+    out.catatan.push("Kurang dari minimal " + minJam + " jam — tidak dibayar.");
+    return out; // jamDibayar/uangLembur/uangMakan tetap 0
+  }
   const maxJam = sesi.hariLibur ? aturan.maxJamLibur : aturan.maxJamKerja;
   out.jamDibayar = Math.min(out.jamPenuh, maxJam);
   if (out.jamPenuh > maxJam) out.catatan.push("Melebihi batas " + maxJam + " jam/hari — dipotong ke " + maxJam + " jam.");
   const perJam = sesi.hariLibur ? (tarif.tarifLibur || 0) : (tarif.tarifKerja || 0);
   out.uangLembur = out.jamDibayar * perJam;
-  if (durasi >= aturan.minMenitMakan) out.uangMakan = tarif.uangMakan || 0; // maks 1x per sesi/hari
+  if (durasi >= aturan.minMenitMakan && out.jamDibayar > 0) out.uangMakan = tarif.uangMakan || 0; // uang makan hanya bila sesi dibayar
   const bruto = out.uangLembur + out.uangMakan;
   out.pph = Math.round(bruto * (out.pphPersen / 100));
   out.netto = bruto - out.pph;
@@ -752,7 +760,8 @@ function getAturan() {
     maxJamKerja: parseInt(p.getProperty("MAX_JAM_KERJA") || String(DEFAULT_MAX_JAM_KERJA), 10),
     maxJamLibur: parseInt(p.getProperty("MAX_JAM_LIBUR") || String(DEFAULT_MAX_JAM_LIBUR), 10),
     maxJamMinggu: parseInt(p.getProperty("MAX_JAM_MINGGU") || String(DEFAULT_MAX_JAM_MINGGU), 10),
-    minMenitMakan: parseInt(p.getProperty("MIN_MENIT_MAKAN") || String(DEFAULT_MIN_MENIT_MAKAN), 10)
+    minMenitMakan: parseInt(p.getProperty("MIN_MENIT_MAKAN") || String(DEFAULT_MIN_MENIT_MAKAN), 10),
+    minJamBayar: parseInt(p.getProperty("MIN_JAM_BAYAR") || String(DEFAULT_MIN_JAM_BAYAR), 10)
   };
 }
 
@@ -767,7 +776,7 @@ function simpanPengaturan(data) {
     const kunci = k.toLowerCase().replace(/_([a-z])/g, function (_, c) { return c.toUpperCase(); });
     if (data[kunci] !== undefined) p.setProperty(k, String(data[kunci]));
   });
-  ["MAX_JAM_KERJA", "MAX_JAM_LIBUR", "MAX_JAM_MINGGU", "MIN_MENIT_MAKAN"].forEach(function (k) {
+  ["MAX_JAM_KERJA", "MAX_JAM_LIBUR", "MAX_JAM_MINGGU", "MIN_MENIT_MAKAN", "MIN_JAM_BAYAR"].forEach(function (k) {
     const kunci = k.toLowerCase().replace(/_([a-z])/g, function (_, c) { return c.toUpperCase(); });
     if (data[kunci] !== undefined && data[kunci] !== "") p.setProperty(k, String(parseInt(data[kunci], 10) || 0));
   });

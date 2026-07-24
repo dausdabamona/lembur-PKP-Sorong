@@ -33,12 +33,17 @@ function hitungSesi(sesi, tarif, aturan) {
   if (durasi > 16 * 60) { out.catatan.push("Durasi > 16 jam — periksa data, tidak dihitung."); return out; }
   out.durasiMenit = durasi;
   out.jamPenuh = Math.floor(durasi / 60);
+  const minJam = (aturan.minJamBayar != null) ? aturan.minJamBayar : 2;
+  if (out.jamPenuh < minJam) {
+    out.catatan.push("Kurang dari minimal " + minJam + " jam — tidak dibayar.");
+    return out;
+  }
   const maxJam = sesi.hariLibur ? aturan.maxJamLibur : aturan.maxJamKerja;
   out.jamDibayar = Math.min(out.jamPenuh, maxJam);
   if (out.jamPenuh > maxJam) out.catatan.push("Melebihi batas " + maxJam + " jam/hari — dipotong ke " + maxJam + " jam.");
   const perJam = sesi.hariLibur ? (tarif.tarifLibur || 0) : (tarif.tarifKerja || 0);
   out.uangLembur = out.jamDibayar * perJam;
-  if (durasi >= aturan.minMenitMakan) out.uangMakan = tarif.uangMakan || 0;
+  if (durasi >= aturan.minMenitMakan && out.jamDibayar > 0) out.uangMakan = tarif.uangMakan || 0;
   const bruto = out.uangLembur + out.uangMakan;
   out.pph = Math.round(bruto * (out.pphPersen / 100));
   out.netto = bruto - out.pph;
@@ -46,7 +51,7 @@ function hitungSesi(sesi, tarif, aturan) {
 }
 
 /* ==== rangka uji ==== */
-const ATURAN = { maxJamKerja: 3, maxJamLibur: 8, maxJamMinggu: 14, minMenitMakan: 120 };
+const ATURAN = { maxJamKerja: 3, maxJamLibur: 8, maxJamMinggu: 14, minMenitMakan: 120, minJamBayar: 2 };
 const TARIF_G3 = { tarifKerja: 20000, tarifLibur: 40000, uangMakan: 37000, pph: 5 };   // contoh angka (bukan SBM resmi)
 const TARIF_PPNPN = { tarifKerja: 0, tarifLibur: 0, uangMakan: 30000, pph: 0 };
 
@@ -79,10 +84,10 @@ uji("hari libur 08.00-17.30 = 9.5 jam -> dipotong ke 8 jam, tarif libur",
   ringkas(hitungSesi(sesi("2026-07-11", "08:00", "2026-07-11", "17:30", true), TARIF_G3, ATURAN)),
   { menit: 570, jam: 8, lembur: 320000, makan: 37000, pph: 17850, netto: 339150, adaCatatan: true });
 
-console.log("== Uang makan lembur (>= 2 jam berturut-turut) ==");
-uji("1 jam 59 mnt -> TANPA uang makan",
+console.log("== Minimal 2 jam & uang makan lembur ==");
+uji("1 jam 59 mnt -> DI BAWAH minimal 2 jam, TIDAK dibayar",
   ringkas(hitungSesi(sesi("2026-07-06", "17:00", "2026-07-06", "18:59"), TARIF_G3, ATURAN)),
-  { menit: 119, jam: 1, lembur: 20000, makan: 0, pph: 1000, netto: 19000, adaCatatan: false });
+  { menit: 119, jam: 0, lembur: 0, makan: 0, pph: 0, netto: 0, adaCatatan: true });
 uji("tepat 2 jam -> DAPAT uang makan",
   ringkas(hitungSesi(sesi("2026-07-06", "17:00", "2026-07-06", "19:00"), TARIF_G3, ATURAN)),
   { menit: 120, jam: 2, lembur: 40000, makan: 37000, pph: 3850, netto: 73150, adaCatatan: false });

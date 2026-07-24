@@ -517,6 +517,7 @@
     $("s-maxLibur").value = a.maxJamLibur != null ? a.maxJamLibur : 8;
     $("s-maxMinggu").value = a.maxJamMinggu != null ? a.maxJamMinggu : 14;
     $("s-minMakan").value = a.minMenitMakan != null ? a.minMenitMakan : 120;
+    $("s-minJam").value = a.minJamBayar != null ? a.minJamBayar : 2;
     $("s-instansi").value = s.namaInstansi || "";
     $("s-namaDirektur").value = s.namaDirektur || ""; $("s-nipDirektur").value = s.nipDirektur || "";
     $("s-namaKasubag").value = s.namaKasubag || ""; $("s-nipKasubag").value = s.nipKasubag || "";
@@ -537,6 +538,7 @@
       abaikanLokasi: $("s-abaikan").checked,
       maxJamKerja: $("s-maxKerja").value, maxJamLibur: $("s-maxLibur").value,
       maxJamMinggu: $("s-maxMinggu").value, minMenitMakan: $("s-minMakan").value,
+      minJamBayar: $("s-minJam").value,
       namaInstansi: $("s-instansi").value.trim(),
       namaDirektur: $("s-namaDirektur").value.trim(), nipDirektur: $("s-nipDirektur").value.trim(),
       namaKasubag: $("s-namaKasubag").value.trim(), nipKasubag: $("s-nipKasubag").value.trim(),
