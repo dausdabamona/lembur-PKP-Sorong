@@ -420,8 +420,61 @@
     } else {
       tambahBarisDetail({});
     }
+    isiGenPegawai();
+    $("g-bulan").value = U.bulanIni();
     banner("spkl-form-pesan", "info", "");
     $("spkl-form-latar").classList.remove("hidden");
+  }
+
+  // ---------- Generator jadwal jaga malam (frontend saja) ----------
+  function isiGenPegawai() {
+    var o = "";
+    for (var i = 0; i < state.pegawai.length; i++) {
+      var p = state.pegawai[i];
+      if (!p.aktif) continue;
+      o += '<option value="' + U.esc(p.id) + '">' + U.esc(p.nama) + (p.area ? " [" + U.esc(p.area) + "]" : "") + '</option>';
+    }
+    $("g-pegawai").innerHTML = o || '<option value="">(belum ada pegawai aktif)</option>';
+  }
+  function dua(n) { return n < 10 ? "0" + n : "" + n; }
+  function generateJadwal() {
+    var bulan = $("g-bulan").value;
+    if (!bulan) { genPesan("Pilih bulan dulu.", true); return; }
+    var sel = $("g-pegawai"), terpilih = [];
+    for (var i = 0; i < sel.options.length; i++) if (sel.options[i].selected && sel.options[i].value) terpilih.push(sel.options[i].value);
+    if (!terpilih.length) { genPesan("Pilih minimal 1 pegawai jaga (klik nama; Ctrl untuk banyak).", true); return; }
+    var mulai = $("g-mulai").value, selesai = $("g-selesai").value;
+    if (!mulai || !selesai) { genPesan("Isi jam mulai & selesai.", true); return; }
+    var pola = $("g-pola").value;
+    var per = Math.max(1, parseInt($("g-per").value, 10) || 1);
+    var filterHari = $("g-hari").value;
+    var alasan = $("g-alasan").value.trim() || "Jaga malam";
+
+    var pb = bulan.split("-"), thn = parseInt(pb[0], 10), bln = parseInt(pb[1], 10);
+    var jmlHari = new Date(thn, bln, 0).getDate();
+    if ($("g-timpa").checked) $("detail-body").innerHTML = "";
+
+    var rot = 0, jumlah = 0;
+    for (var d = 1; d <= jmlHari; d++) {
+      var tgl = thn + "-" + dua(bln) + "-" + dua(d);
+      var dow = new Date(thn, bln - 1, d).getDay();
+      var akhirPekan = (dow === 0 || dow === 6);
+      if (filterHari === "kerja" && akhirPekan) continue;
+      if (filterHari === "pekan" && !akhirPekan) continue;
+      var orang = [];
+      if (pola === "semua") orang = terpilih.slice();
+      else for (var k = 0; k < per && k < terpilih.length; k++) { orang.push(terpilih[rot % terpilih.length]); rot++; }
+      for (var o = 0; o < orang.length; o++) {
+        tambahBarisDetail({ idPegawai: orang[o], tanggal: tgl, rencanaMulai: mulai, rencanaSelesai: selesai, hariLibur: akhirPekan, alasan: alasan });
+        jumlah++;
+      }
+    }
+    genPesan(jumlah + " baris jadwal ditambahkan ke tabel. Periksa lalu Simpan SPKL.", false);
+  }
+  function genPesan(teks, err) {
+    var el = $("gen-pesan");
+    el.style.color = err ? "var(--merah)" : "var(--hijau-tua)";
+    el.textContent = " " + teks;
   }
 
   function simpanSpkl() {
@@ -534,6 +587,7 @@
     $("btn-spkl-batal").addEventListener("click", function () { $("spkl-form-latar").classList.add("hidden"); });
     $("btn-spkl-simpan").addEventListener("click", simpanSpkl);
     $("btn-tambah-detail").addEventListener("click", function () { tambahBarisDetail({}); });
+    $("btn-gen-jaga").addEventListener("click", generateJadwal);
     // Pengaturan
     $("btn-lokasi-saya").addEventListener("click", lokasiSaya);
     $("btn-pengaturan-simpan").addEventListener("click", simpanPengaturan);

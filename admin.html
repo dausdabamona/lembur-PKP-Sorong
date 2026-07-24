@@ -87,6 +87,33 @@
             <textarea id="f-uraian" placeholder="Uraian pekerjaan yang diperintahkan…"></textarea>
 
             <h3 style="margin-top:16px">Daftar Pegawai & Jadwal</h3>
+
+            <details id="gen-jaga" style="background:var(--biru-lbt);border-radius:10px;padding:10px 12px;margin-bottom:10px">
+              <summary style="cursor:pointer;font-weight:600;color:var(--biru)">🌙 Isi Otomatis Jadwal Jaga Malam (bulanan)</summary>
+              <p class="kecil muted" style="margin:8px 0">Hasil generate mengisi tabel di bawah — masih bisa diedit sebelum Simpan. Jam lintas tengah malam (mis. 22:00–06:00) otomatis benar.</p>
+              <div class="grid2">
+                <div><label>Bulan</label><input type="month" id="g-bulan"></div>
+                <div><label>Alasan</label><input id="g-alasan" value="Jaga malam"></div>
+                <div><label>Jam Mulai</label><input type="time" id="g-mulai" value="22:00"></div>
+                <div><label>Jam Selesai</label><input type="time" id="g-selesai" value="06:00"></div>
+                <div><label>Pola</label><select id="g-pola">
+                  <option value="semua">Setiap malam (semua pegawai terpilih)</option>
+                  <option value="rotasi">Rotasi/giliran (N orang per malam)</option>
+                </select></div>
+                <div><label>Orang per malam (rotasi)</label><input type="number" id="g-per" value="1" min="1"></div>
+                <div><label>Hari</label><select id="g-hari">
+                  <option value="semua">Semua hari</option>
+                  <option value="kerja">Hanya hari kerja (Sen–Jum)</option>
+                  <option value="pekan">Hanya akhir pekan (Sab–Min)</option>
+                </select></div>
+                <div class="baris-cek" style="margin-top:26px"><input type="checkbox" id="g-timpa"><label for="g-timpa">Kosongkan tabel dulu</label></div>
+              </div>
+              <label>Pegawai jaga (pilih beberapa — Ctrl/klik)</label>
+              <select id="g-pegawai" multiple size="6" style="min-height:120px"></select>
+              <div style="margin-top:10px"><button type="button" class="btn amber" id="btn-gen-jaga">🌙 Generate ke Tabel</button>
+                <span id="gen-pesan" class="kecil"></span></div>
+            </details>
+
             <div class="tabel-bungkus"><table class="data" id="detail-tabel">
               <thead><tr>
                 <th>Pegawai</th><th>Tgl Lembur</th><th>Mulai</th><th>Selesai</th>
