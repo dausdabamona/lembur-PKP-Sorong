@@ -1,0 +1,8 @@
+# Kredensial & konfigurasi lokal clasp (JANGAN commit — berisi token/ID)
+.clasp.json
+.clasprc.json
+**/.clasp.json
+
+# Dependensi & sementara
+node_modules/
+*.log
