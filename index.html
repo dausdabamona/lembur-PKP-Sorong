@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>e-Lembur — Poltek KP Sorong</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="app-header">
+    <span class="ikon">⏱</span>
+    <div>
+      <span class="judul">e-Lembur</span>
+      <span class="sub">Politeknik KP Sorong</span>
+    </div>
+  </header>
+
+  <main class="wrap" id="isi">
+    <!-- Status awal: loading -->
+    <div id="v-loading" class="pusat-layar">
+      <div class="spinner"></div>
+      <p class="muted">Memuat…</p>
+    </div>
+
+    <!-- Pendaftaran perangkat -->
+    <section id="v-daftar" class="kartu hidden">
+      <h2>Pendaftaran Perangkat</h2>
+      <p class="kecil muted">Pilih nama Anda untuk mendaftarkan perangkat ini. Setelah
+        disetujui admin, Anda dapat absen lembur dari HP ini.</p>
+      <label for="pilih-pegawai">Nama Pegawai</label>
+      <select id="pilih-pegawai"><option value="">— memuat —</option></select>
+      <div style="margin-top:14px">
+        <button class="btn block" id="btn-daftar">Daftarkan Perangkat</button>
+      </div>
+      <div id="daftar-pesan"></div>
+      <p class="kecil muted" style="margin-top:12px">
+        <a href="admin.html">Masuk sebagai Admin →</a></p>
+    </section>
+
+    <!-- Menunggu persetujuan -->
+    <section id="v-pending" class="kartu hidden tengah">
+      <h2>Menunggu Persetujuan</h2>
+      <p>⏳ Perangkat <b id="pending-nama"></b> sudah terdaftar.
+        Menunggu admin menyetujui.</p>
+      <button class="btn garis" id="btn-cek-ulang">Cek Status</button>
+    </section>
+
+    <!-- Diblokir -->
+    <section id="v-blokir" class="kartu hidden tengah">
+      <h2>Perangkat Diblokir</h2>
+      <p class="muted">Perangkat ini diblokir admin. Hubungi bagian kepegawaian.</p>
+    </section>
+
+    <!-- Absen -->
+    <div id="v-absen" class="hidden">
+      <div id="banner-belum"></div>
+
+      <section class="kartu">
+        <h2 id="salam">Halo</h2>
+        <div id="status-lembur"></div>
+      </section>
+
+      <!-- Form absen (Mulai / Selesai, disusun oleh JS) -->
+      <section id="kotak-absen" class="kartu hidden">
+        <h3 id="judul-absen">Absen</h3>
+
+        <div id="grup-spkl" class="hidden">
+          <label for="pilih-spkl">SPKL untuk lembur ini</label>
+          <select id="pilih-spkl"></select>
+        </div>
+
+        <div id="grup-hasil" class="hidden">
+          <label for="hasil-kerja">Hasil Kerja Lembur (wajib)</label>
+          <textarea id="hasil-kerja" placeholder="Uraikan pekerjaan yang diselesaikan selama lembur…"></textarea>
+        </div>
+
+        <label for="foto">Foto Tagging Kegiatan (wajib)</label>
+        <input type="file" id="foto" accept="image/*" capture="environment">
+        <img id="foto-preview" class="foto-preview" alt="pratinjau">
+
+        <div id="info-lokasi" class="kecil muted" style="margin-top:8px">📍 Lokasi belum diambil.</div>
+
+        <div style="margin-top:14px">
+          <button class="btn block" id="btn-absen">Kirim Absen</button>
+        </div>
+        <div id="absen-pesan"></div>
+      </section>
+
+      <!-- Riwayat -->
+      <section class="kartu">
+        <h3>Riwayat Lembur Saya</h3>
+        <div id="riwayat"><div class="spinner"></div></div>
+      </section>
+
+      <p class="kecil muted tengah"><a href="admin.html">Panel Admin</a></p>
+    </div>
+  </main>
+
+  <script src="js/config.js"></script>
+  <script src="js/util.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
