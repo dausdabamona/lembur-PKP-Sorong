@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin — e-Lembur Poltek KP Sorong</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="admin-body">
+
+  <!-- Login -->
+  <div id="login-latar" class="modal-latar hidden">
+    <div class="modal" style="max-width:400px">
+      <h2 style="color:var(--biru)">⏱ Admin e-Lembur</h2>
+      <p class="kecil muted">Politeknik KP Sorong</p>
+      <label for="in-email">Email Admin</label>
+      <input type="email" id="in-email" autocomplete="username" placeholder="email admin">
+      <label for="in-pw">Password</label>
+      <input type="password" id="in-pw" autocomplete="current-password" placeholder="password">
+      <div style="margin-top:14px">
+        <button class="btn block" id="btn-login">Masuk</button>
+      </div>
+      <div id="login-pesan"></div>
+      <p class="kecil muted" style="margin-top:10px"><a href="index.html?absen=1">← Mode Absen (pegawai)</a></p>
+    </div>
+  </div>
+
+  <!-- Shell admin -->
+  <div id="shell" class="admin-shell hidden">
+    <aside class="sidebar">
+      <div class="brand">⏱ e-Lembur<span class="sub">Admin — Poltek KP Sorong</span></div>
+      <nav>
+        <button data-menu="beranda" class="aktif">🏠 Beranda</button>
+        <button data-menu="spkl">📋 SPKL</button>
+        <button data-menu="pegawai">👥 Pegawai</button>
+        <button data-menu="tarif">💰 Tarif</button>
+        <button data-menu="perangkat">📱 Perangkat</button>
+        <button data-menu="pengaturan">⚙️ Pengaturan</button>
+        <div class="kelompok">Laporan</div>
+        <a href="rekap.html">🗂 Rekap Absen</a>
+        <a href="perhitungan.html">🧮 Perhitungan</a>
+        <a href="dokumen.html">🖨 Dokumen</a>
+        <div class="kelompok">Lain</div>
+        <a href="index.html?absen=1">📲 Mode Absen</a>
+        <button id="btn-logout">🚪 Keluar</button>
+      </nav>
+    </aside>
+
+    <main class="admin-main">
+      <!-- BERANDA -->
+      <section data-panel="beranda">
+        <div class="topbar"><h1>Beranda</h1><span class="muted kecil" id="info-instansi"></span></div>
+        <div class="kpi-grid" id="kpi-grid"><div class="spinner"></div></div>
+        <div class="peringatan-tetap" style="margin-top:16px">
+          Aplikasi ini <b>mencatat</b> lembur setelah SPKL ditandatangani Direktur —
+          bukan pengganti persetujuan SOP. Isi Tarif sesuai SBM tahun anggaran berjalan.
+        </div>
+      </section>
+
+      <!-- SPKL -->
+      <section data-panel="spkl" class="hidden">
+        <div class="topbar"><h1>SPKL — Surat Perintah Kerja Lembur</h1>
+          <button class="btn" id="btn-spkl-baru">+ Buat SPKL</button></div>
+        <div id="spkl-pesan"></div>
+        <div class="tabel-bungkus"><div id="spkl-tabel"></div></div>
+
+        <!-- Form SPKL (modal) -->
+        <div id="spkl-form-latar" class="modal-latar hidden">
+          <div class="modal">
+            <h2 id="spkl-form-judul">Buat SPKL</h2>
+            <div class="grid2">
+              <div><label>No. SPKL</label><input id="f-noSpkl" placeholder="B.xxxx/PP.9.30/KP.440/VII/2026"></div>
+              <div><label>Tanggal SPKL</label><input type="date" id="f-tanggalSpkl"></div>
+              <div><label>Sifat</label><select id="f-sifat"><option>Individu</option><option>Kolektif</option></select></div>
+              <div><label>Pemberi Perintah</label><input id="f-pemberi" placeholder="Direktur / Kabag TU"></div>
+            </div>
+            <label>Uraian Tugas Lembur</label>
+            <textarea id="f-uraian" placeholder="Uraian pekerjaan yang diperintahkan…"></textarea>
+
+            <h3 style="margin-top:16px">Daftar Pegawai & Jadwal</h3>
+            <div class="tabel-bungkus"><table class="data" id="detail-tabel">
+              <thead><tr>
+                <th>Pegawai</th><th>Tgl Lembur</th><th>Mulai</th><th>Selesai</th>
+                <th>Libur</th><th>Alasan</th><th></th>
+              </tr></thead>
+              <tbody id="detail-body"></tbody>
+            </table></div>
+            <button class="btn garis kecil" id="btn-tambah-detail" style="margin-top:8px">+ Tambah Baris</button>
+
+            <div style="margin-top:18px;display:flex;gap:8px;justify-content:flex-end">
+              <button class="btn abu" id="btn-spkl-batal">Batal</button>
+              <button class="btn" id="btn-spkl-simpan">Simpan SPKL</button>
+            </div>
+            <div id="spkl-form-pesan"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PEGAWAI -->
+      <section data-panel="pegawai" class="hidden">
+        <div class="topbar"><h1>Data Pegawai</h1>
+          <button class="btn" id="btn-pegawai-baru">+ Pegawai</button></div>
+        <div id="pegawai-pesan"></div>
+        <div class="tabel-bungkus"><div id="pegawai-tabel"></div></div>
+
+        <div id="pegawai-form-latar" class="modal-latar hidden">
+          <div class="modal" style="max-width:520px">
+            <h2 id="pegawai-form-judul">Tambah Pegawai</h2>
+            <div class="grid2">
+              <div><label>ID (unik)</label><input id="p-id" placeholder="mis. NIP atau kode"></div>
+              <div><label>Nama Lengkap</label><input id="p-nama"></div>
+              <div><label>NIP / No. ID</label><input id="p-nip"></div>
+              <div><label>Jenis</label><select id="p-jenis">
+                <option>PNS</option><option>PPPK</option><option>PPNPN</option><option>PJLP</option>
+              </select></div>
+              <div><label>Golongan</label><input id="p-golongan" placeholder="mis. III/a (kosongkan utk non-PNS)"></div>
+              <div><label>Jabatan</label><input id="p-jabatan"></div>
+              <div><label>Unit Kerja</label><input id="p-unit"></div>
+              <div class="baris-cek" style="margin-top:26px"><input type="checkbox" id="p-aktif" checked><label for="p-aktif">Aktif</label></div>
+            </div>
+            <div style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end">
+              <button class="btn abu" id="btn-pegawai-batal">Batal</button>
+              <button class="btn" id="btn-pegawai-simpan">Simpan</button>
+            </div>
+            <div id="pegawai-form-pesan"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TARIF -->
+      <section data-panel="tarif" class="hidden">
+        <div class="topbar"><h1>Tarif Lembur</h1>
+          <div class="aksi-btn">
+            <button class="btn garis" id="btn-tarif-tambah">+ Baris</button>
+            <button class="btn" id="btn-tarif-simpan">Simpan Semua</button>
+          </div></div>
+        <div class="peringatan-tetap">⚠️ Isi nilai <b>sesuai SBM tahun anggaran berjalan</b> (PMK SBM).
+          Tarif TIDAK boleh dikira-kira. PPh 21 final: PNS gol III 5%, gol IV 15%.</div>
+        <div id="tarif-pesan"></div>
+        <div class="tabel-bungkus"><table class="data" id="tarif-tabel">
+          <thead><tr>
+            <th>Kode</th><th>Jenis</th><th>Golongan</th>
+            <th>Tarif/Jam Kerja</th><th>Tarif/Jam Libur</th><th>Uang Makan</th>
+            <th>PPh %</th><th>Keterangan</th><th></th>
+          </tr></thead>
+          <tbody id="tarif-body"></tbody>
+        </table></div>
+      </section>
+
+      <!-- PERANGKAT -->
+      <section data-panel="perangkat" class="hidden">
+        <div class="topbar"><h1>Perangkat Terdaftar</h1></div>
+        <div id="perangkat-pesan"></div>
+        <div class="tabel-bungkus"><div id="perangkat-tabel"></div></div>
+      </section>
+
+      <!-- PENGATURAN -->
+      <section data-panel="pengaturan" class="hidden">
+        <div class="topbar"><h1>Pengaturan</h1></div>
+        <div id="pengaturan-pesan"></div>
+
+        <div class="kartu">
+          <h3>Lokasi & Mode</h3>
+          <div class="grid2">
+            <div><label>Latitude Kampus</label><input id="s-lat"></div>
+            <div><label>Longitude Kampus</label><input id="s-lng"></div>
+            <div><label>Radius (meter)</label><input id="s-radius" type="number"></div>
+            <div style="align-self:end"><button class="btn garis block" id="btn-lokasi-saya">📍 Gunakan Lokasi Saya</button></div>
+          </div>
+          <div class="baris-cek" style="margin-top:10px"><input type="checkbox" id="s-abaikan"><label for="s-abaikan">Mode Uji Coba (abaikan geofence)</label></div>
+        </div>
+
+        <div class="kartu">
+          <h3>Batas Jam Lembur</h3>
+          <div class="grid2">
+            <div><label>Maks jam/hari (kerja)</label><input id="s-maxKerja" type="number"></div>
+            <div><label>Maks jam/hari (libur)</label><input id="s-maxLibur" type="number"></div>
+            <div><label>Batas jam/minggu (flag)</label><input id="s-maxMinggu" type="number"></div>
+            <div><label>Min. menit dapat uang makan</label><input id="s-minMakan" type="number"></div>
+          </div>
+        </div>
+
+        <div class="kartu">
+          <h3>Instansi & Pejabat</h3>
+          <label>Nama Instansi</label><input id="s-instansi">
+          <div class="grid2" style="margin-top:6px">
+            <div><label>Direktur</label><input id="s-namaDirektur"></div>
+            <div><label>NIP Direktur</label><input id="s-nipDirektur"></div>
+            <div><label>Kasubag Adm. Umum</label><input id="s-namaKasubag"></div>
+            <div><label>NIP Kasubag</label><input id="s-nipKasubag"></div>
+            <div><label>PPK</label><input id="s-namaPpk"></div>
+            <div><label>NIP PPK</label><input id="s-nipPpk"></div>
+          </div>
+        </div>
+
+        <div class="kartu">
+          <h3>Keamanan Admin</h3>
+          <div class="grid2">
+            <div><label>Email Admin baru</label><input id="s-emailBaru" placeholder="kosongkan bila tidak diubah"></div>
+            <div><label>Password baru</label><input id="s-pwBaru" type="password" placeholder="kosongkan bila tidak diubah"></div>
+          </div>
+        </div>
+
+        <button class="btn" id="btn-pengaturan-simpan">Simpan Pengaturan</button>
+      </section>
+    </main>
+  </div>
+
+  <script src="js/config.js"></script>
+  <script src="js/util.js"></script>
+  <script src="js/admin.js"></script>
+</body>
+</html>
