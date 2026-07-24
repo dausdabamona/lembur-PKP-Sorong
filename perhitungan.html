@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Perhitungan Lembur — Poltek KP Sorong</title>
+  <link rel="stylesheet" href="css/style.css">
+  <style id="print-orient"></style>
+</head>
+<body>
+  <header class="app-header no-print">
+    <span class="ikon">🧮</span>
+    <div><span class="judul">Perhitungan Lembur</span><span class="sub">Politeknik KP Sorong</span></div>
+  </header>
+
+  <main class="wrap no-print" style="max-width:1200px">
+    <section class="kartu">
+      <div class="grid2">
+        <div><label>Email Admin</label><input id="a-email" type="email"></div>
+        <div><label>Password</label><input id="a-pw" type="password"></div>
+        <div><label>Bulan</label><input type="month" id="f-bulan"></div>
+        <div style="align-self:end"><button class="btn block" id="btn-muat">Muat Perhitungan</button></div>
+      </div>
+      <div id="pesan"></div>
+    </section>
+
+    <div id="hasil" class="hidden">
+      <div class="tabs">
+        <button class="tab-btn aktif" data-tab="rincian">Daftar Perhitungan</button>
+        <button class="tab-btn" data-tab="nominatif">Daftar Nominatif</button>
+      </div>
+      <div class="toolbar-cetak">
+        <button class="btn" id="btn-cetak">🖨 Cetak</button>
+        <button class="btn garis" id="btn-csv">⬇ Ekspor CSV</button>
+        <span id="ringkas" class="kecil"></span>
+      </div>
+    </div>
+  </main>
+
+  <!-- Area cetak -->
+  <div class="wrap" id="area-cetak" style="max-width:1200px"></div>
+
+  <script src="js/config.js"></script>
+  <script src="js/util.js"></script>
+  <script src="js/perhitungan.js"></script>
+</body>
+</html>
